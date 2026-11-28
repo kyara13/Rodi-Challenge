@@ -1,0 +1,50 @@
+{
+  "app": {
+    "name": "Rodi Vision",
+    "tagline": "Inspeção de entrada em menos de 3 minutos"
+  },
+  "nav": {
+    "home": "Início",
+    "capture": "Nova inspeção",
+    "vehicle": "Veículo",
+    "report": "Relatório",
+    "history": "Histórico"
+  },
+  "tire": {
+    "FL": "Dianteiro esquerdo",
+    "FR": "Dianteiro direito",
+    "RL": "Traseiro esquerdo",
+    "RR": "Traseiro direito",
+    "inner": "Interior",
+    "center": "Centro",
+    "outer": "Exterior",
+    "depth": "Profundidade",
+    "dot": "Data de fabrico"
+  },
+  "status": {
+    "ok": "Correto",
+    "watch": "Vigiar",
+    "replace": "Substituir"
+  },
+  "wear": {
+    "even": "Desgaste uniforme",
+    "edges": "Desgaste nas bordas: verificar pressão (baixa)",
+    "center": "Desgaste no centro: verificar pressão (alta)",
+    "inner": "Desgaste interior: verificar alinhamento",
+    "outer": "Desgaste exterior: verificar alinhamento"
+  },
+  "action": {
+    "replace": "Substituir",
+    "repair": "Reparar",
+    "watch": "Vigiar",
+    "service": "Serviço"
+  },
+  "common": {
+    "todo": "Ecrã em construção",
+    "start": "Começar",
+    "next": "Seguinte",
+    "retake": "Repetir foto",
+    "estimated": "Preço indicativo",
+    "total": "Total"
+  }
+}

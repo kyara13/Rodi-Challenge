@@ -1,0 +1,50 @@
+{
+  "app": {
+    "name": "Rodi Vision",
+    "tagline": "Vehicle check-in in under 3 minutes"
+  },
+  "nav": {
+    "home": "Home",
+    "capture": "New inspection",
+    "vehicle": "Vehicle",
+    "report": "Report",
+    "history": "History"
+  },
+  "tire": {
+    "FL": "Front left",
+    "FR": "Front right",
+    "RL": "Rear left",
+    "RR": "Rear right",
+    "inner": "Inner",
+    "center": "Center",
+    "outer": "Outer",
+    "depth": "Tread depth",
+    "dot": "Manufacture date"
+  },
+  "status": {
+    "ok": "Good",
+    "watch": "Monitor",
+    "replace": "Replace"
+  },
+  "wear": {
+    "even": "Even wear",
+    "edges": "Edge wear: check pressure (low)",
+    "center": "Center wear: check pressure (high)",
+    "inner": "Inner wear: check alignment",
+    "outer": "Outer wear: check alignment"
+  },
+  "action": {
+    "replace": "Replace",
+    "repair": "Repair",
+    "watch": "Monitor",
+    "service": "Service"
+  },
+  "common": {
+    "todo": "Screen under construction",
+    "start": "Start",
+    "next": "Next",
+    "retake": "Retake photo",
+    "estimated": "Estimated price",
+    "total": "Total"
+  }
+}

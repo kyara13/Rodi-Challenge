@@ -1,0 +1,32 @@
+# Secretos
+.env
+.env.local
+
+# ⚠️ Datos de Rodi: NO se pueden publicar fuera de la HackEPS
+data/**
+!data/**/
+!data/**/.gitkeep
+*.mp4
+*.mov
+*.heic
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+models/*.pt
+models/*.onnx
+
+# Frontend
+node_modules/
+dist/
+dev-dist/
+
+# IDE / SO
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

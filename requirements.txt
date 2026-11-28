@@ -1,0 +1,15 @@
+# API
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+python-dotenv
+# Visión e IA
+openai
+opencv-python-headless
+pillow
+numpy
+# Persistencia
+psycopg[binary]
+# Tests
+pytest

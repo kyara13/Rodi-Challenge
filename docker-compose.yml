@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: rodi
+      POSTGRES_PASSWORD: rodi
+      POSTGRES_DB: rodi_vision
+    ports:
+      - "5432:5432"
+    volumes:
+      # Se ejecutan solos la primera vez que arranca la BD
+      - ./persistence/sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./persistence/sql/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql
+      - pgdata:/var/lib/postgresql/data
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://rodi:rodi@db:5432/rodi_vision
+    ports:
+      - "8000:8000"
+    depends_on:
+      - db
+
+volumes:
+  pgdata:

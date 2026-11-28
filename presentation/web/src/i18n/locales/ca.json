@@ -1,0 +1,50 @@
+{
+  "app": {
+    "name": "Rodi Vision",
+    "tagline": "Revisió d'entrada en menys de 3 minuts"
+  },
+  "nav": {
+    "home": "Inici",
+    "capture": "Nova revisió",
+    "vehicle": "Vehicle",
+    "report": "Informe",
+    "history": "Historial"
+  },
+  "tire": {
+    "FL": "Davantera esquerra",
+    "FR": "Davantera dreta",
+    "RL": "Posterior esquerra",
+    "RR": "Posterior dreta",
+    "inner": "Interior",
+    "center": "Centre",
+    "outer": "Exterior",
+    "depth": "Profunditat",
+    "dot": "Data de fabricació"
+  },
+  "status": {
+    "ok": "Correcte",
+    "watch": "Vigilar",
+    "replace": "Canviar"
+  },
+  "wear": {
+    "even": "Desgast uniforme",
+    "edges": "Desgast als laterals: revisar pressió (baixa)",
+    "center": "Desgast al centre: revisar pressió (alta)",
+    "inner": "Desgast interior: revisar alineació",
+    "outer": "Desgast exterior: revisar alineació"
+  },
+  "action": {
+    "replace": "Canviar",
+    "repair": "Reparar",
+    "watch": "Vigilar",
+    "service": "Servei"
+  },
+  "common": {
+    "todo": "Pantalla en construcció",
+    "start": "Començar",
+    "next": "Següent",
+    "retake": "Repetir foto",
+    "estimated": "Preu orientatiu",
+    "total": "Total"
+  }
+}

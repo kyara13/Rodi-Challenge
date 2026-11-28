@@ -1,0 +1,24 @@
+{
+  "inspection_id": "demo-0001",
+  "kind": "entry",
+  "plate": "1543LBN",
+  "vehicle": { "brand": "Renault", "model": "Clio", "color": "Azul" },
+  "created_at": "2026-11-28T13:05:00+01:00",
+  "duration_seconds": 162,
+  "client_language": "es",
+  "tires": [
+    { "position": "FL", "sidewall": null, "tread": { "element": "tire_tread", "depth_mm": { "inner": 4.6, "center": 4.9, "outer": 4.8 }, "min_depth_mm": 4.6, "wear_pattern": "even", "confidence": 0.9 }, "status": "ok", "reasons": [], "recommended_actions": [] },
+    { "position": "FR", "sidewall": null, "tread": { "element": "tire_tread", "depth_mm": { "inner": 4.3, "center": 4.5, "outer": 4.4 }, "min_depth_mm": 4.3, "wear_pattern": "even", "confidence": 0.9 }, "status": "ok", "reasons": [], "recommended_actions": [] },
+    { "position": "RL", "sidewall": null, "tread": { "element": "tire_tread", "depth_mm": { "inner": 2.1, "center": 2.7, "outer": 3.0 }, "min_depth_mm": 2.1, "wear_pattern": "inner", "confidence": 0.85 }, "status": "replace", "reasons": ["below_3mm", "uneven_wear_inner"], "recommended_actions": ["tire_replace_16", "alignment"] },
+    { "position": "RR", "sidewall": null, "tread": { "element": "tire_tread", "depth_mm": { "inner": 2.8, "center": 2.9, "outer": 3.0 }, "min_depth_mm": 2.8, "wear_pattern": "even", "confidence": 0.85 }, "status": "replace", "reasons": ["below_3mm"], "recommended_actions": ["tire_replace_16"] }
+  ],
+  "damages": [
+    { "element": "damage", "number": 1, "zone": "front_bumper_left", "damage_type": "scratch", "description": "Rozaduras bajo el faro", "severity": "low", "video_second": 4.5, "frame": null, "bbox": null, "confidence": 0.7 },
+    { "element": "damage", "number": 2, "zone": "rear_bumper_right", "damage_type": "scratch", "description": "Puntos claros junto al piloto", "severity": "low", "video_second": 21.0, "frame": null, "bbox": null, "confidence": 0.55 }
+  ],
+  "quote": [
+    { "action": "replace", "price_code": "tire_replace_16", "quantity": 2, "unit_price_eur": 95.0 },
+    { "action": "service", "price_code": "alignment", "quantity": 1, "unit_price_eur": 45.0 }
+  ],
+  "summary": { "tires_ok": 2, "tires_watch": 0, "tires_replace": 2, "damages": 2 }
+}
