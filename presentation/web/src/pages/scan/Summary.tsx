@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, ArrowRight, CheckCircle2, Gauge, Loader2 } from 'lucide-react'
 import { api } from '../../api/client'
-import type { Inspection, TirePosition } from '../../api/types'
+import type { Inspection, TirePosition, WearForecast } from '../../api/types'
 import CarDiagram, { type WheelInfo } from '../../components/scan/CarDiagram'
 import ScanHeader from '../../components/scan/ScanHeader'
+import WearForecastCard from '../../components/scan/WearForecastCard'
 import { minDepth } from '../../config/thresholds'
 import { POSITIONS, tireDepths, tireDone, toInspection, useScan } from '../../store/scan'
 
@@ -15,6 +16,7 @@ export default function Summary() {
   const { draft } = useScan()
   const [result, setResult] = useState<Inspection | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [forecasts, setForecasts] = useState<WearForecast[]>([])
 
   useEffect(() => {
     let cancelled = false
@@ -22,6 +24,10 @@ export default function Summary() {
       .evaluate(toInspection(draft))
       .then((r) => !cancelled && setResult(r))
       .catch((e: Error) => !cancelled && setError(e.message))
+    api
+      .wearForecast(draft.plate, toInspection(draft))
+      .then((f) => !cancelled && setForecasts(f))
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
@@ -92,6 +98,8 @@ export default function Summary() {
           ))}
         </section>
       )}
+
+      <WearForecastCard forecasts={forecasts} />
 
       {sizes.size > 1 && (
         <p className="rounded-xl bg-[#FFF4C2] p-3 text-sm font-semibold text-[#7A5B00]">{t('scan.mixedSizes', { sizes: [...sizes].join(', ') })}</p>
