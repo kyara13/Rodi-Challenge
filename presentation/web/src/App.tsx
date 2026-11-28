@@ -7,10 +7,12 @@ import Vehicle3D from './pages/Vehicle3D'
 import Report from './pages/Report'
 import History from './pages/History'
 import Compare from './pages/Compare'
+import CameraTest from './pages/CameraTest'
 
 export default function App() {
   return (
     <Routes>
+      <Route path="/camera-test" element={<CameraTest />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Home />} />
         <Route path="/capture" element={<Capture />} />

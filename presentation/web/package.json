@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "android": "npm run build && npx cap sync android && npx cap open android"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -22,7 +23,9 @@
     "react-i18next": "^18.0.3",
     "react-router-dom": "^7.18.7",
     "signature_pad": "^5.1.8",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -35,6 +38,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "@capacitor/cli": "^8.6.3"
   }
 }
