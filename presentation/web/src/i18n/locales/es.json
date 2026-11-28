@@ -330,5 +330,26 @@
     "mirror": "Retrovisor",
     "wheel_rim": "Llanta",
     "other": "Otra zona"
+  },
+  "wearForecast": {
+    "title": "Desgaste según sus visitas",
+    "dueNow": "{{tire}} ya está en 3 mm: toca cambiarla",
+    "dueOn": "{{tire}} llegará a 3 mm hacia {{date}}. Que pida cita antes.",
+    "reaches3": "3 mm hacia {{date}}",
+    "newTire": "Neumático nuevo desde el {{date}}",
+    "noTrend": "Hace falta otra visita para calcular el ritmo",
+    "month": "mes",
+    "today": "hoy",
+    "note": "Línea: visitas medidas · discontinua: proyección al ritmo actual (Tiger Data).",
+    "demo": "Incluye datos de demo."
+  },
+  "workshop": {
+    "title": "El taller esta semana",
+    "cars": "Coches",
+    "tiresToChange": "Ruedas para cambiar",
+    "toCall": "Avisar (llegan a 3 mm en 60 días)",
+    "overdue": "ya en 3 mm",
+    "nobody": "Nadie de momento",
+    "demo": "demo"
   }
 }
