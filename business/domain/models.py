@@ -3,7 +3,7 @@
 Son la única fuente de verdad: los usan el script de corrección, la API y
 (vía OpenAPI) los tipos TypeScript del frontend. Cambiar aquí primero y avisar.
 """
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -210,3 +210,34 @@ class Inspection(BaseModel):
     # Entrada: el mecánico marca si el cliente acepta el presupuesto.
     # accepted → "En proceso" + correo a recepción · rejected → se guarda como "Rechazado", sin correo
     decision: Literal["accepted", "rejected"] | None = None
+
+
+# ---------- Historial del dibujo y predicción (Tiger Data) ----------
+class WearPoint(BaseModel):
+    """Lo más gastado de un neumático en una visita (la ranura con menos mm)."""
+    day: date
+    min_mm: float
+    mileage_km: int | None = None
+    demo: bool = False
+
+
+class WearForecast(BaseModel):
+    """Ritmo de desgaste real de un neumático y cuándo llegará a 3 mm (cambio) y a 1,6 mm (límite legal)."""
+    position: TirePosition
+    points: list[WearPoint] = []             # desde el último cambio de neumático
+    mm_per_month: float | None = None
+    mm_per_10000_km: float | None = None
+    replace_date: date | None = None          # llega a 3 mm
+    legal_date: date | None = None            # llega a 1,6 mm
+    replace_km: int | None = None
+    replaced_since: date | None = None        # se detectó un neumático nuevo en esa visita
+    demo: bool = False
+
+
+class WorkshopDashboard(BaseModel):
+    """Resumen para el taller (últimos 7 días) y clientes a los que avisar."""
+    backend: str                              # "Tiger Data (TimescaleDB)" o "PostgreSQL"
+    cars_this_week: int = 0
+    tires_to_change: int = 0
+    damages_per_day: list[tuple[date, int]] = []
+    to_call: list[tuple[str, TirePosition, date, bool]] = []   # matrícula, rueda, llega a 3 mm, es demo
