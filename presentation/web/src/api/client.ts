@@ -1,7 +1,7 @@
 import type {
   GrooveReading, Inspection, SaveResult, Sidewall, Tread, Video360Result, VehicleHistoryRow, Zone,
 } from './types'
-import type { ActiveCar, CarStatus, InspectionRow, PlateState } from './types'
+import type { ActiveCar, CarStatus, InspectionRow, PlateState, WearForecast, WorkshopDashboard } from './types'
 import mockInspection from '../mocks/inspection.json'
 import { getSettings } from '../lib/settings'
 
@@ -154,6 +154,17 @@ export const api = {
   },
   async health(): Promise<Record<string, unknown>> {
     return check(await request(`${apiUrl()}/health`, undefined, 8000), 'health')
+  },
+
+  /** Ritmo de desgaste real y cuándo llega cada rueda a 3 mm (historial en Tiger Data), con la inspección actual */
+  async wearForecast(plate: string, inspection?: Inspection): Promise<WearForecast[]> {
+    const p = encodeURIComponent(plate.replace(/[\s-]/g, '').toUpperCase())
+    if (inspection) return postJson<WearForecast[]>(`/vehicles/${p}/wear`, inspection)
+    return check<WearForecast[]>(await request(`${apiUrl()}/vehicles/${p}/wear`, undefined, 15000), 'wear')
+  },
+  /** Taller esta semana: coches, ruedas para cambiar, daños por día y clientes a los que avisar */
+  async dashboard(): Promise<WorkshopDashboard> {
+    return check<WorkshopDashboard>(await request(`${apiUrl()}/vehicles/dashboard`, undefined, 15000), 'dashboard')
   },
 
   async getHistory(): Promise<VehicleHistoryRow[]> {
