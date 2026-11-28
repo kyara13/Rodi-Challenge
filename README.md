@@ -71,6 +71,23 @@ uvicorn presentation.api.main:app --reload --host 0.0.0.0
 # → http://localhost:8000/docs
 ```
 
+### Tiger Data (historial del dibujo y predicción)
+
+Cada ranura medida queda guardada con su fecha en `tread_readings`. Con **Tiger Data** (PostgreSQL + TimescaleDB)
+esa tabla es una **hypertable** y el resumen diario `tire_daily` es un **continuous aggregate**. Con eso la app calcula
+el ritmo de desgaste real de cada rueda y cuándo llegará a 3 mm y a 1,6 mm (`GET /vehicles/{plate}/wear`), y el inicio
+muestra «El taller esta semana» con los clientes a los que avisar (`GET /vehicles/dashboard`).
+
+```bash
+# .env → DATABASE_URL=postgres://tsdbadmin:...@xxxx.tsdb.cloud.timescale.com:3xxxx/tsdb?sslmode=require
+python -m scripts.migrate --init   # base de datos vacía: esquema + migraciones + demo + hypertable
+python -m scripts.migrate          # base de datos que ya tenía el esquema
+```
+
+En Supabase o PostgreSQL normal todo funciona igual, con tablas normales en vez de hypertable. Si un neumático
+sube más de 1 mm entre visitas se trata como nuevo y el ritmo empieza de cero; con menos de 30 días entre la
+primera y la última visita no se calcula ritmo.
+
 ### Frontend
 
 ```bash
@@ -93,7 +110,7 @@ pytest
 - **Backend:** Python 3.12, FastAPI, Pydantic, OpenCV
 - **IA:** Google Gemini (`GEMINI_MODEL`, con modelos de respaldo) para leer el flanco (nivel 2), el respaldo del nivel 3 y los daños del vídeo (nivel 5). Nivel 1, la medida con moneda del nivel 3 y el nivel 4 funcionan sin IA, en local
 - **Automatización:** correo por SMTP y/o webhook de n8n
-- **BD:** PostgreSQL / Supabase
+- **BD:** PostgreSQL / Supabase / **Tiger Data** (TimescaleDB: hypertable `tread_readings` + continuous aggregate `tire_daily`)
 - **Frontend:** React + TypeScript + Vite, Tailwind CSS, react-three-fiber (3D), i18next (FR · ES · CA · PT · EN), PWA
 
 ## ⚠️ Datos de Rodi
