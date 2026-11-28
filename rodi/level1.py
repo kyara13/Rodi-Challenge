@@ -8,9 +8,17 @@ from rodi.tables import BRANDS, LOAD_INDEX_KG, SPEED_KMH
 SIZE_RE = re.compile(
     r"(?<![\dA-Z])(P|LT)?\s*(\d{3})\s*[/\\]\s*(\d{2})\s*(ZR|RF|R|D|B|-)?\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
 )
-LOAD_SPEED_RE = re.compile(r"(?<!\d)(\d{2,3})(?:\s*/\s*(\d{2,3}))?\s*\(?\s*([A-Z])\s*\)?(?![A-Z])")
-DOT_RE = re.compile(r"\bDOT\b(.*)", re.S)
+# Sin barra ("205 55 R16", "20555R16"), como la suele transcribir la IA: aquí la letra de construcción es obligatoria
+SIZE_NO_SLASH_RE = re.compile(
+    r"(?<![\dA-Z])(P|LT)?\s*(\d{3})\s*(\d{2})\s*(ZR|RF|R|D|B)\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
+)
+# La letra de velocidad no puede ir seguida de un número: así la R de "R16" nunca se toma como velocidad
+LOAD_SPEED_RE = re.compile(r"(?<!\d)(\d{2,3})(?:\s*/\s*(\d{2,3}))?\s*\(?\s*([A-Z])\s*\)?(?![A-Z\d])")
+DOT_RE = re.compile(r"(?<![A-Z])D[\s.]{0,2}[O0][\s.]{0,2}T(.*)", re.S)
 FOUR_DIGITS_RE = re.compile(r"(?<![\d/])(\d{4})(?![\d/])")
+# Tras "DOT": fecha pegada al código de fábrica ("XEX92619" → 2619) o con espacio ("34 23")
+DOT_GLUED_RE = re.compile(r"(?<![\d/])\d(\d{4})(?![\d/])")
+DOT_SPLIT_RE = re.compile(r"(?<![\d/])(\d{2}) (\d{2})(?![\d/])")
 THREE_DIGITS_RE = re.compile(r"(?<![\d/])(\d{3})(?![\d/])")
 
 
@@ -46,8 +54,8 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
     t = _normalize(text)
     rest = t
 
-    # Size: 205/55 R16
-    size = SIZE_RE.search(t)
+    # Size: 205/55 R16 (o 205 55 R16 si la transcripción perdió la barra)
+    size = SIZE_RE.search(t) or SIZE_NO_SLASH_RE.search(t)
     if size:
         spec.prefix = size.group(1)
         spec.width_mm = int(size.group(2))
@@ -87,6 +95,10 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
     dot = DOT_RE.search(t)
     search_zone = dot.group(1) if dot else before + " " + rest
     candidates = [c for c in FOUR_DIGITS_RE.findall(search_zone) if _valid_dot(c, today)]
+    if not candidates and dot:
+        loose = [(m.start(), m.group(1)) for m in DOT_GLUED_RE.finditer(search_zone)]
+        loose += [(m.start(), m.group(1) + m.group(2)) for m in DOT_SPLIT_RE.finditer(search_zone)]
+        candidates = [c for _, c in sorted(loose) if _valid_dot(c, today)]
     if candidates:
         week, year = _valid_dot(candidates[-1], today)
         spec.dot_week, spec.dot_year = week, year
