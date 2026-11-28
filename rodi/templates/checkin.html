@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ficha de entrada{% if c.plate %} · {{ c.plate }}{% endif %}</title>
+<style>
+  :root { --ink:#1d2330; --muted:#6b7280; --line:#e5e7eb; --red:#c62828; --amber:#b26a00; --soft:#f6f7f9; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; color: var(--ink); margin: 0; background: var(--soft); }
+  .page { max-width: 760px; margin: 0 auto; background: #fff; padding: 24px 20px 32px; }
+  header { display:flex; justify-content:space-between; align-items:baseline; border-bottom: 2px solid var(--ink); padding-bottom: 8px; }
+  header b { letter-spacing: .04em; }
+  header span { color: var(--muted); font-size: 13px; }
+  h1 { font-size: 22px; margin: 18px 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+  .info { display:grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; font-size: 13px; margin-bottom: 16px; }
+  .info div { border-bottom: 1px solid var(--line); padding: 5px 0; }
+  .info span { color: var(--muted); display: inline-block; min-width: 92px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  .summary { font-size: 14px; margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .num { display:inline-flex; width: 22px; height: 22px; border-radius: 50%; background: var(--red); color: #fff; font-size: 12px; align-items: center; justify-content: center; font-weight: 700; }
+  .confirmado { color: var(--red); font-weight: 600; }
+  .pendiente { color: var(--amber); font-weight: 600; }
+  .sev { font-size: 12px; color: var(--muted); }
+  .new { background: #fdecea; color: var(--red); font-size: 11px; padding: 1px 6px; border-radius: 8px; font-weight: 700; margin-left: 4px; }
+  .detail { display:grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); page-break-inside: avoid; }
+  .shot { position: relative; background: var(--soft); border-radius: 6px; overflow: hidden; min-height: 120px; }
+  .shot img { width: 100%; display: block; }
+  .shot .mark { position: absolute; border: 3px solid var(--red); border-radius: 50%; }
+  .shot .noimg { color: var(--muted); font-size: 12px; padding: 40px 10px; text-align: center; }
+  .dtitle { font-weight: 700; margin-bottom: 4px; }
+  .dtext { font-size: 13px; margin-bottom: 6px; }
+  .dmeta { font-size: 12px; color: var(--muted); }
+  .notes { font-size: 12px; color: var(--muted); margin-top: 14px; }
+  .sign { display:grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 28px; font-size: 12px; color: var(--muted); }
+  .sign div { border-top: 1px solid var(--ink); padding-top: 6px; }
+  @media (max-width: 560px) { .detail { grid-template-columns: 1fr; } .info { grid-template-columns: 1fr; } }
+  @media print { body { background:#fff; } .page { padding: 0; } .num, .new, .shot .mark { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+</style>
+</head>
+<body><div class="page">
+<header><b>RODI MOTOR SERVICES</b><span>Ficha de entrada al taller · {{ date }}</span></header>
+<h1>Informe de estado del vehículo</h1>
+<p class="sub">Revisión exterior a la entrada en taller, generada a partir del vídeo de 360°</p>
+
+<div class="info">
+  <div><span>Matrícula</span> {{ c.plate or "-" }}</div>
+  <div><span>Fecha</span> {{ date }}</div>
+  <div><span>Vehículo</span> {{ c.vehicle or "-" }}</div>
+  <div><span>Color</span> {{ c.color or "-" }}</div>
+</div>
+
+<h2>Resumen</h2>
+<p class="summary">{{ summary }}</p>
+
+{% if c.damages %}
+<table>
+  <tr><th>Nº</th><th>Zona</th><th>Desperfecto</th><th>Estado</th></tr>
+  {% for d in c.damages %}
+  <tr>
+    <td><span class="num">{{ d.id }}</span></td>
+    <td>{{ d.zone }}{% if d.id in new_ids %}<span class="new">NUEVO</span>{% endif %}</td>
+    <td>{{ d.description }}<br><span class="sev">Gravedad: {{ d.severity }} · {{ fmt_t(d.t_start) }}-{{ fmt_t(d.t_end) }}</span></td>
+    <td class="{{ d.status }}">{{ "Confirmado" if d.status == "confirmado" else "Pendiente de verificar" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>Detalle de los desperfectos</h2>
+{% for d in c.damages %}
+<div class="detail">
+  <div class="shot">
+    {% if images.get(d.id) %}
+      <img src="{{ images[d.id] }}" alt="Desperfecto {{ d.id }}">
+    {% else %}
+      <div class="noimg">Sin imagen</div>
+    {% endif %}
+  </div>
+  <div>
+    <div class="dtitle"><span class="num">{{ d.id }}</span> {{ d.zone }}</div>
+    <div class="dtext">{{ d.description }}</div>
+    <div class="dmeta">Estado: <span class="{{ d.status }}">{{ "Confirmado" if d.status == "confirmado" else "Pendiente de verificar" }}</span><br>
+      Gravedad: {{ d.severity }} · vídeo {{ fmt_t(d.t_start) }}-{{ fmt_t(d.t_end) }}</div>
+  </div>
+</div>
+{% endfor %}
+{% else %}
+<p>No se han detectado desperfectos apreciables en el exterior del vehículo.</p>
+{% endif %}
+
+{% if c.notes %}<div class="notes">{% for n in c.notes %}{{ n }}<br>{% endfor %}</div>{% endif %}
+
+<div class="sign"><div>Firma del cliente</div><div>Firma del recepcionista</div></div>
+<div class="notes">Los puntos marcados como pendientes de verificar se revisarán junto al cliente antes de firmar.</div>
+</div></body>
+</html>

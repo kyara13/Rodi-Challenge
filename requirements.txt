@@ -4,12 +4,19 @@ uvicorn[standard]
 python-multipart
 pydantic
 python-dotenv
-# Visión e IA
+# Visión e IA (paquete rodi/: niveles 1-5)
+google-genai
 openai
 opencv-python-headless
 pillow
 numpy
-# Persistencia
+imageio-ffmpeg   # trae ffmpeg: reduce los vídeos 4K del móvil antes del nivel 5
+# Informes
+jinja2
+reportlab
+# Persistencia (psycopg para Supabase; sqlalchemy lo usa rodi/storage.py)
 psycopg[binary]
+sqlalchemy
 # Tests
 pytest
+httpx

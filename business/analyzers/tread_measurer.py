@@ -1,16 +1,57 @@
-"""Nivel 3: 1-3 fotos de la banda → profundidad interior/centro/exterior.  TODO (equipo de análisis)."""
+"""Nivel 3: fotos de la banda → profundidad interior / centro / exterior.
+
+Motor: rodi.level3. Una moneda de 1 € de pie en la ranura hace de regla:
+1. lector del anillo dorado (RANSAC, el más preciso) · 2. Hough/gradiente para cualquier moneda
+3. el modelo de visión solo rellena una zona que ninguno de los dos pudo leer.
+Cada foto genera además una imagen de control (moneda en rojo, banda en azul/verde) para que
+el mecánico vea qué ha medido la cámara y pueda repetir la foto si no cuadra.
+"""
 from pathlib import Path
 
-from business.domain.models import Tread, TreadDepth
+from rodi import level3, quality
+
+from business.domain.models import GrooveReading, Tread, TreadDepth
+from business.media import url
+
+ZONE_FROM_RODI = {"inner_mm": "inner", "center_mm": "center", "outer_mm": "outer"}
 
 
-def measure(image_paths: list[Path]) -> Tread:
-    # TODO: visión por ordenador. Error objetivo ≤ 0,5 mm.
-    depth = TreadDepth()
-    values = [v for v in (depth.inner, depth.center, depth.outer) if v is not None]
-    return Tread(
-        images=[p.name for p in image_paths],
+def check_quality(path: Path) -> list[str]:
+    try:
+        return quality.check_image(str(path))
+    except Exception as e:
+        return [f"No se pudo revisar la foto: {e}"]
+
+
+def measure_groove(path: Path, zone: str, use_vlm: bool = True) -> GrooveReading:
+    """Una foto = una ranura. Lo usa la app: interior, centro y exterior por separado."""
+    path = Path(path)
+    debug_path = path.with_name(f"{path.stem}_check.jpg")
+    depth, method = level3.measure_groove(str(path), str(debug_path), use_vlm=use_vlm)
+    return GrooveReading(
+        zone=zone,
         depth_mm=depth,
-        min_depth_mm=min(values) if values else None,
-        confidence=0.0,
+        method=method,
+        image=url(path),
+        debug_image=url(debug_path),
+        quality_warnings=check_quality(path),
+    )
+
+
+def measure(image_paths: list[Path], use_vlm: bool = True) -> Tread:
+    """1-3 fotos de golpe (script de corrección o subida múltiple). Ver docs/PROTOCOL.md."""
+    paths = [Path(p) for p in image_paths][:3]
+    debug_dir = paths[0].parent if paths else None
+    t = level3.measure_tread([str(p) for p in paths], use_vlm=use_vlm,
+                             debug_dir=str(debug_dir) if debug_dir else None)
+    depth = TreadDepth(inner=t.inner_mm, center=t.center_mm, outer=t.outer_mm)
+    debug = [url(p.with_name(f"{p.stem}_l3.jpg")) for p in paths]
+    return Tread(
+        images=[url(p) or p.name for p in paths],
+        depth_mm=depth,
+        min_depth_mm=t.min_mm(),
+        confidence=t.confidence,
+        method=t.method,
+        debug_images=[d for d in debug if d],
+        notes=list(t.notes),
     )

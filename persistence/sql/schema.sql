@@ -23,8 +23,15 @@ CREATE TABLE inspections (
     entry_id         UUID REFERENCES inspections(id),  -- si kind='exit', apunta a su entrada
     mileage_km       INTEGER,
     receptionist     TEXT,
+    mechanic         TEXT,                      -- quien escanea el coche
+    mechanic_notes   TEXT,                      -- nota del mecánico para recepción
     client_name      TEXT,
-    client_language  TEXT NOT NULL DEFAULT 'es' CHECK (client_language IN ('es', 'ca', 'pt', 'en')),
+    client_phone     TEXT,
+    client_language  TEXT NOT NULL DEFAULT 'es' CHECK (client_language IN ('fr', 'es', 'ca', 'pt', 'en')),
+    report_sent_at   TIMESTAMPTZ,               -- cuándo salió el correo a recepción
+    status           TEXT NOT NULL DEFAULT 'registered'   -- en la ENTRADA: estado del coche en el taller
+                     CHECK (status IN ('registered', 'in_progress', 'delivered', 'rejected')),
+    status_updated_at TIMESTAMPTZ,
     duration_seconds INTEGER,                   -- cronómetro del flujo (<180 s = objetivo Rodi)
     signature_path   TEXT,                      -- imagen de la firma en el storage
     client_agrees    TEXT CHECK (client_agrees IN ('agree', 'agree_with_notes')),
@@ -86,6 +93,7 @@ CREATE TABLE price_catalog (
     label_ca     TEXT,
     label_pt     TEXT,
     label_en     TEXT,
+    label_fr     TEXT,
     price_eur    NUMERIC(8,2) NOT NULL
 );
 
@@ -99,6 +107,7 @@ CREATE TABLE quote_lines (
     price_code     TEXT REFERENCES price_catalog(code),
     quantity       INTEGER NOT NULL DEFAULT 1,
     unit_price_eur NUMERIC(8,2),                -- copiado del catálogo en ese momento
+    reason         TEXT,                        -- el porqué ("traseras a 2,1 y 2,8 mm...")
     accepted       BOOLEAN NOT NULL DEFAULT false -- el cliente lo aceptó → cuenta como "cambio" en el historial
 );
 

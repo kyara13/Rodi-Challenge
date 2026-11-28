@@ -1,14 +1,13 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Car, ClipboardList, History, Home, ScanLine } from 'lucide-react'
+import { History, Home, ScanLine, Settings } from 'lucide-react'
 import LanguageSwitcher from './LanguageSwitcher'
 
 const NAV = [
   { to: '/', icon: Home, key: 'nav.home' },
-  { to: '/capture', icon: ScanLine, key: 'nav.capture' },
-  { to: '/vehicle', icon: Car, key: 'nav.vehicle' },
-  { to: '/report', icon: ClipboardList, key: 'nav.report' },
+  { to: '/scan/plate', icon: ScanLine, key: 'nav.capture' },
   { to: '/history', icon: History, key: 'nav.history' },
+  { to: '/settings', icon: Settings, key: 'nav.settings' },
 ]
 
 // Estructura móvil: cabecera arriba, contenido, barra de navegación abajo
@@ -16,7 +15,7 @@ export default function Layout() {
   const { t } = useTranslation()
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between bg-rodi-dark px-4 py-3 text-white">
+      <header className="flex items-center justify-between bg-rodi-dark px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 text-white">
         <span className="text-lg font-extrabold">
           <span className="text-rodi-yellow">RODI</span> VISION
         </span>
@@ -27,7 +26,7 @@ export default function Layout() {
         <Outlet />
       </main>
 
-      <nav className="grid grid-cols-5 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)]">
+      <nav className="grid grid-cols-4 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)]">
         {NAV.map(({ to, icon: Icon, key }) => (
           <NavLink
             key={to}

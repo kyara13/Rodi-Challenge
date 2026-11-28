@@ -5,6 +5,15 @@ import './index.css'
 import './i18n'
 import App from './App'
 
+// Quitar el service worker que dejaron las versiones anteriores (servía la app vieja desde la caché)
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    if (regs.length) {
+      Promise.all(regs.map((r) => r.unregister())).then(() => window.location.reload())
+    }
+  })
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>

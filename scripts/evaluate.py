@@ -1,56 +1,20 @@
-"""Script de corrección para Rodi: recibe imágenes y devuelve un JSON por elemento.
+"""Script de corrección para Rodi: un JSON por elemento.
 
-Uso:
-    python -m scripts.evaluate sidewall-text "205/55 R16 91V DOT 3423"
-    python -m scripts.evaluate sidewall data/samples/flancos/   --out data/outputs/
-    python -m scripts.evaluate tread    data/samples/bandas/     --out data/outputs/
-    python -m scripts.evaluate video    data/samples/coche.mp4   --out data/outputs/
+El script oficial es grade.py (en la raíz), con el formato que pide el reto:
+    python grade.py --level 1 --input transcriptions.txt --out out/l1
+    python grade.py --level 2 --input sidewall_photos/  --out out/l2
+    python grade.py --level 3 --input tread_photos/     --out out/l3
+    python grade.py --level 4 --input car.json          --out out/l4
+    python grade.py --level 5 --input videos-360/       --out out/l5
 
-TODO: adaptar entrada/salida al formato exacto que pida Rodi (preguntar en su canal).
+Este archivo solo lo reenvía, para que `python -m scripts.evaluate ...` siga funcionando.
 """
-import argparse
-import json
+import sys
 from pathlib import Path
 
-from business.analyzers import damage_detector, sidewall_parser, sidewall_reader, tread_measurer
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-IMAGE_EXT = {".jpg", ".jpeg", ".png", ".heic", ".webp"}
-
-
-def images_in(path: Path) -> list[Path]:
-    if path.is_file():
-        return [path]
-    return sorted(p for p in path.iterdir() if p.suffix.lower() in IMAGE_EXT)
-
-
-def write(result: dict, name: str, out: Path | None) -> None:
-    text = json.dumps(result, ensure_ascii=False, indent=2)
-    if out:
-        out.mkdir(parents=True, exist_ok=True)
-        (out / f"{name}.json").write_text(text, encoding="utf-8")
-    print(text)
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(description="Rodi Vision · script de corrección")
-    ap.add_argument("mode", choices=["sidewall-text", "sidewall", "tread", "video"])
-    ap.add_argument("input")
-    ap.add_argument("--out", type=Path, default=None)
-    args = ap.parse_args()
-
-    if args.mode == "sidewall-text":
-        write(sidewall_parser.parse(args.input).model_dump(mode="json"), "sidewall_text", args.out)
-    elif args.mode == "sidewall":
-        for img in images_in(Path(args.input)):
-            write(sidewall_reader.read(img).model_dump(mode="json"), img.stem, args.out)
-    elif args.mode == "tread":
-        # TODO: definir protocolo (¿una carpeta por neumático con 1-3 fotos?)
-        imgs = images_in(Path(args.input))
-        write(tread_measurer.measure(imgs).model_dump(mode="json"), Path(args.input).stem, args.out)
-    elif args.mode == "video":
-        damages = damage_detector.detect(Path(args.input))
-        write({"damages": [d.model_dump(mode="json") for d in damages]}, Path(args.input).stem, args.out)
-
+from grade import main  # noqa: E402
 
 if __name__ == "__main__":
     main()

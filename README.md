@@ -17,13 +17,27 @@ Reto **Rodi Motor Services** · [HackEPS 2026](https://hackeps.dev/), Lleida, 28
 
 | Nivel | Qué hace | Dónde está | Estado |
 |---|---|---|---|
-| 1 · Desxifra el codi | Texto del flanco → datos | `business/analyzers/sidewall_parser.py` | 🟡 |
-| 2 · Llegeix el flanc | Foto del flanco → datos | `business/analyzers/sidewall_reader.py` | ⚪ |
-| 3 · Quant dibuix queda? | Fotos de la banda → mm (int/centro/ext) | `business/analyzers/tread_measurer.py` | ⚪ |
-| 4 · Informe per al client | Estado de las 4 ruedas + recomendaciones | `business/rules`, `presentation/web` | 🟡 |
-| 5 · La volta de 360° | Vídeo → daños localizados + ficha | `business/analyzers/damage_detector.py` | ⚪ |
+| 1 · Desxifra el codi | Texto del flanco → medida, carga en kg, velocidad, DOT y edad | `rodi/level1.py` (tablas ETRTO) · `business/analyzers/sidewall_parser.py` | 🟢 |
+| 2 · Llegeix el flanc | Foto del flanco → los mismos datos (modelo de visión + parser del nivel 1) | `rodi/level2.py` · `business/analyzers/sidewall_reader.py` | 🟢 |
+| 3 · Quant dibuix queda? | Moneda de 1 € en la ranura → mm en interior, centro y exterior, con foto de control | `rodi/level3*.py` · `business/analyzers/tread_measurer.py` · [protocolo](docs/PROTOCOL.md) | 🟢 |
+| 4 · Informe per al client | Estado de las 4 ruedas, causa del desgaste, km restantes y presupuesto con su porqué | `business/rules`, `business/services` · correo a recepción | 🟢 |
+| 5 · La volta de 360° | Vídeo → daños con zona, gravedad, segundo y foto; en la salida, los NUEVOS | `rodi/level5.py` · `business/analyzers/damage_detector.py` | 🟢 |
 
-⚪ pendiente · 🟡 en curso · 🟢 hecho
+El análisis (`rodi/`) es la versión fusionada del equipo (George, Nico, Eric). La app, la base de datos,
+las reglas de presupuesto y el correo a recepción están en las capas `presentation/`, `business/` y `persistence/`.
+
+**Flujo:** el mecánico escanea con el móvil (matrícula → 4 ruedas → resumen → vídeo 360° → enviar) y a
+recepción le llega un correo con todo y el presupuesto. Ver [docs/automatizacion.md](docs/automatizacion.md).
+
+### Script de corrección
+
+```bash
+python grade.py --level 1 --input transcriptions.txt --out out/l1
+python grade.py --level 2 --input sidewall_photos/  --out out/l2
+python grade.py --level 3 --input tread_photos/     --out out/l3
+python grade.py --level 4 --input car.json          --out out/l4
+python grade.py --level 5 --input videos-360/       --out out/l5
+```
 
 ## Arquitectura (3 capas)
 
@@ -50,6 +64,8 @@ cp .env.example .env            # Windows: copy .env.example .env
 # Base de datos (opción A: Docker)
 docker compose up -d db
 # (opción B: PostgreSQL local) → crear BD rodi_vision y ejecutar persistence/sql/schema.sql y seed.sql
+# (opción C: Supabase) → SQL Editor: schema.sql + seed.sql. Si la BD ya existía: migration_002_fr_reporte.sql
+# Rellenar GEMINI_API_KEY (niveles 2 y 5) y, para el correo, ver docs/automatizacion.md
 
 uvicorn presentation.api.main:app --reload --host 0.0.0.0
 # → http://localhost:8000/docs
@@ -60,20 +76,11 @@ uvicorn presentation.api.main:app --reload --host 0.0.0.0
 ```bash
 cd presentation/web
 npm install
-cp .env.example .env.local      # VITE_USE_MOCKS=true para trabajar sin backend
+cp .env.example .env.local      # VITE_API_URL=http://IP-del-portátil:8000 para el móvil
 npm run dev                     # → http://localhost:5173 (y desde el móvil: http://IP-del-portátil:5173)
 ```
 
-> La cámara del móvil solo funciona con HTTPS o en localhost. Para probar en el móvil: desplegar en Vercel o usar un túnel (p. ej. `cloudflared tunnel --url http://localhost:5173`).
-
-### Script de corrección
-
-```bash
-python -m scripts.evaluate sidewall-text "205/55 R16 91V DOT 3423"
-python -m scripts.evaluate sidewall data/samples/flancos/ --out data/outputs/
-python -m scripts.evaluate tread    data/samples/bandas/  --out data/outputs/
-python -m scripts.evaluate video    data/samples/coche.mp4 --out data/outputs/
-```
+> La cámara del móvil en el navegador solo funciona con HTTPS o en localhost. En la **app Android** (`npm run android`) sí funciona: allí `VITE_API_URL` debe ser la IP del portátil (misma wifi) y el backend arrancado con `--host 0.0.0.0`.
 
 ### Tests
 
@@ -84,9 +91,10 @@ pytest
 ## Servicios y tecnologías
 
 - **Backend:** Python 3.12, FastAPI, Pydantic, OpenCV
-- **IA:** TODO (modelo con visión usado + Ollama `qwen2.5vl` como respaldo offline)
-- **BD:** PostgreSQL
-- **Frontend:** React + TypeScript + Vite, Tailwind CSS, react-three-fiber (3D), i18next (ES · CA · PT · EN), PWA
+- **IA:** Google Gemini (`GEMINI_MODEL`, con modelos de respaldo) para leer el flanco (nivel 2), el respaldo del nivel 3 y los daños del vídeo (nivel 5). Nivel 1, la medida con moneda del nivel 3 y el nivel 4 funcionan sin IA, en local
+- **Automatización:** correo por SMTP y/o webhook de n8n
+- **BD:** PostgreSQL / Supabase
+- **Frontend:** React + TypeScript + Vite, Tailwind CSS, react-three-fiber (3D), i18next (FR · ES · CA · PT · EN), PWA
 
 ## ⚠️ Datos de Rodi
 

@@ -1,25 +1,35 @@
-"""Endpoints de análisis: reciben imágenes/vídeo y devuelven el JSON del contrato."""
-import shutil
-import tempfile
+"""Endpoints de análisis: reciben fotos/vídeo y devuelven el JSON del contrato (business.domain.models)."""
 from pathlib import Path
+from typing import Literal
 
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 
-from business.analyzers import damage_detector, sidewall_parser, sidewall_reader, tread_measurer
-from business.domain.models import Damage, Sidewall, Tread
+from business.analyzers import damage_detector, plate_reader, sidewall_parser, sidewall_reader, tread_measurer
+from business.domain.models import Damage, GrooveReading, Sidewall, Tread
+from business.media import new_folder, save_file, url
 
 router = APIRouter(prefix="/analyze", tags=["analyze"])
 
 
-def _save_uploads(files: list[UploadFile]) -> list[Path]:
-    tmp = Path(tempfile.mkdtemp())
+def _save(files: list[UploadFile], prefix: str, names: list[str] | None = None) -> list[Path]:
+    folder = new_folder(prefix)
     paths = []
-    for f in files:
-        p = tmp / (f.filename or "upload")
-        with p.open("wb") as out:
-            shutil.copyfileobj(f.file, out)
-        paths.append(p)
+    for n, f in enumerate(files):
+        suffix = Path(f.filename or "").suffix.lower() or ".jpg"
+        name = (names[n] if names and n < len(names) else f"{prefix}_{n + 1}") + suffix
+        paths.append(save_file(f.file, folder, name))
     return paths
+
+
+@router.post("/plate", response_model=plate_reader.PlateRead)
+def plate(file: UploadFile = File(...)):
+    """Foto de la matrícula → matrícula (+ marca, modelo y color si se ven). Si falla, la app deja escribirla."""
+    path = _save([file], "plate")[0]
+    try:
+        return plate_reader.read(path)
+    except Exception as e:
+        raise HTTPException(502, f"No se pudo leer la matrícula: {e}")
 
 
 @router.post("/sidewall-text", response_model=Sidewall)
@@ -29,18 +39,48 @@ def sidewall_text(text: str):
 
 
 @router.post("/sidewall", response_model=Sidewall)
-def sidewall(files: list[UploadFile]):
-    """Nivel 2: foto del flanco."""
-    return sidewall_reader.read(_save_uploads(files)[0])
+def sidewall(file: UploadFile = File(...)):
+    """Nivel 2: foto del flanco → datos (modelo de visión + parser del nivel 1)."""
+    path = _save([file], "sidewall")[0]
+    try:
+        return sidewall_reader.read(path, url(path))
+    except Exception as e:
+        # Mejor algo que nada: se devuelve vacío y el mecánico rellena las casillas a mano
+        return Sidewall(image=url(path), notes=[f"No se pudo leer el flanco: {e}"])
+
+
+@router.post("/groove", response_model=GrooveReading)
+def groove(zone: Literal["inner", "center", "outer"] = Query(...), file: UploadFile = File(...),
+           use_vlm: bool = True):
+    """Nivel 3, paso a paso: UNA foto de UNA ranura (moneda de 1 € de pie en el surco).
+    Devuelve la profundidad, la foto de control (moneda + banda marcadas) y avisos de calidad."""
+    path = _save([file], f"groove_{zone}", [zone])[0]
+    return tread_measurer.measure_groove(path, zone, use_vlm=use_vlm)
 
 
 @router.post("/tread", response_model=Tread)
-def tread(files: list[UploadFile]):
-    """Nivel 3: 1-3 fotos de la banda."""
-    return tread_measurer.measure(_save_uploads(files))
+def tread(files: list[UploadFile] = File(...), use_vlm: bool = True):
+    """Nivel 3 de golpe: 1-3 fotos (ver docs/PROTOCOL.md para el orden y los nombres)."""
+    names = [Path(f.filename or f"photo_{n}").stem for n, f in enumerate(files)]
+    return tread_measurer.measure(_save(files, "tread", names), use_vlm=use_vlm)
 
 
-@router.post("/video360", response_model=list[Damage])
-def video360(files: list[UploadFile]):
-    """Nivel 5: vídeo 360°."""
-    return damage_detector.detect(_save_uploads(files)[0])
+class Video360Result(BaseModel):
+    plate: str | None = None
+    vehicle: str | None = None
+    color: str | None = None
+    damages: list[Damage] = []
+    notes: list[str] = []
+    video: str | None = None
+
+
+@router.post("/video360", response_model=Video360Result)
+def video360(file: UploadFile = File(...)):
+    """Nivel 5: vídeo 360° → daños numerados con zona, gravedad, segundo y foto. Tarda 1-3 min."""
+    path = _save([file], "video360", ["video"])[0]
+    try:
+        damages, checkin = damage_detector.detect(path)
+    except Exception as e:
+        raise HTTPException(502, f"No se pudo analizar el vídeo: {e}")
+    return Video360Result(plate=checkin.plate, vehicle=checkin.vehicle, color=checkin.color,
+                          damages=damages, notes=checkin.notes, video=url(path))

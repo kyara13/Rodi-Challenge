@@ -10,6 +10,9 @@ export default defineConfig({
     // App instalable en el móvil ("Añadir a pantalla de inicio")
     VitePWA({
       registerType: 'autoUpdate',
+      // Sin service worker: dentro de la app Android guardaba en caché la versión vieja
+      // y no se veían los cambios al reinstalar. El manifest (icono, nombre) se mantiene.
+      injectRegister: null,
       manifest: {
         name: 'Rodi Vision',
         short_name: 'Rodi Vision',

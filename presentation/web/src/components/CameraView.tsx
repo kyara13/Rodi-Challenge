@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { vibrate } from '../lib/feedback'
 
 /**
  * Cámara en vivo con recuadro guía para Rodi Vision.
@@ -13,14 +14,28 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type CameraMode = 'plate' | 'tire' | 'tread'
 
+/** Ráfaga: varias fotos seguidas sin cerrar la cámara (p. ej. flanco + 3 ranuras). */
+export interface CameraStep {
+  id: string
+  mode: CameraMode
+  title: string
+}
+export type StepState = 'busy' | 'ok' | 'warn' | 'error'
+
 interface Props {
   mode: CameraMode
   title: string
   subtitle?: string
-  onCapture: (file: File) => void
+  onCapture?: (file: File) => void
   onClose: () => void
   onManual?: () => void
+  steps?: CameraStep[]
+  stepStatus?: Record<string, StepState | undefined> // resultado de cada foto (se analiza en segundo plano)
+  stepNote?: Record<string, string | undefined> // p. ej. "2,3 mm"
+  onStepCapture?: (file: File, step: CameraStep, index: number) => void
 }
+
+const MAX_SIDE = 1600 // fotos más ligeras: se envían antes y la cámara no se queda pillada
 
 type Check = 'ok' | 'warn' | 'pending'
 
@@ -34,7 +49,11 @@ const HINTS: Record<CameraMode, string> = {
 const MIN_BRIGHTNESS = 70 // 0-255
 const MIN_SHARPNESS = 6 // media del laplaciano en la miniatura
 
-export default function CameraView({ mode, title, subtitle, onCapture, onClose, onManual }: Props) {
+export default function CameraView({ mode, title, subtitle, onCapture, onClose, onManual, steps, stepStatus, stepNote, onStepCapture }: Props) {
+  const [idx, setIdx] = useState(0)
+  const step = steps?.[idx]
+  const curMode: CameraMode = step?.mode ?? mode
+  const curTitle = step?.title ?? title
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const sampleCanvas = useRef<HTMLCanvasElement | null>(null)
@@ -45,6 +64,16 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   const [torchOn, setTorchOn] = useState(false)
   const [light, setLight] = useState<Check>('pending')
   const [sharp, setSharp] = useState<Check>('pending')
+  const [flash, setFlash] = useState(false)
+  const lastDarkBuzz = useRef(0)
+
+  // Aviso de poca luz: una vibración corta al pasar a oscuro (como mucho cada 6 s)
+  useEffect(() => {
+    if (light === 'warn' && !torchOn && Date.now() - lastDarkBuzz.current > 6000) {
+      lastDarkBuzz.current = Date.now()
+      vibrate('warning')
+    }
+  }, [light, torchOn])
 
   // 1. Encender la cámara trasera
   useEffect(() => {
@@ -143,25 +172,46 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   }, [torchOn])
 
   // 4. Hacer la foto a resolución completa
-  const capture = useCallback(() => {
+  const capture = () => {
     const video = videoRef.current
     if (!video || video.readyState < 2) return
+    vibrate('tap')
+    setFlash(true)
+    window.setTimeout(() => setFlash(false), 150)
+    const scale = Math.min(1, MAX_SIDE / Math.max(video.videoWidth, video.videoHeight))
     const canvas = document.createElement('canvas')
-    canvas.width = video.videoWidth
-    canvas.height = video.videoHeight
-    canvas.getContext('2d')?.drawImage(video, 0, 0)
+    canvas.width = Math.round(video.videoWidth * scale)
+    canvas.height = Math.round(video.videoHeight * scale)
+    canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
     canvas.toBlob(
       (blob) => {
-        if (blob) onCapture(new File([blob], `${mode}-${Date.now()}.jpg`, { type: 'image/jpeg' }))
+        if (blob) deliver(new File([blob], `${curMode}-${Date.now()}.jpg`, { type: 'image/jpeg' }))
       },
       'image/jpeg',
-      0.92,
+      0.88,
     )
-  }, [mode, onCapture])
+  }
+
+  /** Entrega la foto: en ráfaga pasa sola a la siguiente; al acabar (o sin ráfaga) se cierra. */
+  function deliver(file: File) {
+    if (steps && step) {
+      onStepCapture?.(file, step, idx)
+      if (idx < steps.length - 1) setIdx(idx + 1)
+      else onClose()
+    } else {
+      onCapture?.(file)
+    }
+  }
+
+  function skipStep() {
+    if (steps && idx < steps.length - 1) setIdx(idx + 1)
+    else onClose()
+  }
 
   const onFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (file) onCapture(file)
+    e.target.value = ''
+    if (file) deliver(file)
   }
 
   return (
@@ -170,7 +220,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       <video ref={videoRef} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
 
       {/* Recuadro guía según el modo */}
-      {!error && <Overlay mode={mode} />}
+      {!error && <Overlay mode={curMode} />}
 
       {/* Cabecera */}
       <header className="absolute inset-x-0 top-0 flex items-center gap-3 p-4 pt-[max(16px,env(safe-area-inset-top))]">
@@ -185,14 +235,44 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         </button>
         <div className="flex flex-1 flex-col">
           {subtitle && <span className="text-[13px] text-white/85">{subtitle}</span>}
-          <span className="text-lg font-bold uppercase tracking-wide">{title}</span>
+          <span className="text-lg font-bold uppercase tracking-wide">{curTitle}</span>
         </div>
+        {steps && (
+          <button onClick={skipStep} className="h-10 rounded-full bg-black/55 px-3 text-sm font-bold">
+            Saltar
+          </button>
+        )}
       </header>
+
+      {/* Ráfaga: qué foto toca y cómo han salido las anteriores */}
+      {steps && (
+        <div className="absolute inset-x-3 top-[calc(max(16px,env(safe-area-inset-top))+60px)] flex justify-center gap-1.5" role="status">
+          {steps.map((st, i) => {
+            const state = stepStatus?.[st.id]
+            const current = i === idx
+            const color =
+              state === 'ok' ? 'bg-[#2F9E44]' : state === 'warn' ? 'bg-[#E0A100]' : state === 'error' ? 'bg-[#C92A2A]' : current ? 'bg-rodi-yellow text-black' : 'bg-black/60'
+            return (
+              <span key={st.id} className={`flex min-w-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-bold ${color}`}>
+                {state === 'busy' && <span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />}
+                {state === 'ok' && '✓'}
+                {state === 'warn' && '!'}
+                {state === 'error' && '✗'}
+                <span className="truncate">{st.title}</span>
+                {stepNote?.[st.id] && <span className="font-extrabold">{stepNote[st.id]}</span>}
+              </span>
+            )
+          })}
+        </div>
+      )}
 
       {/* Instrucción */}
       {!error && (
-        <div className="absolute inset-x-4 top-[88px] flex justify-center">
-          <span className="rounded-2xl bg-black/65 px-4 py-2 text-center text-[15px] font-medium">{HINTS[mode]}</span>
+        <div className={`absolute inset-x-4 flex justify-center ${steps ? 'top-[calc(max(16px,env(safe-area-inset-top))+104px)]' : 'top-[88px]'}`}>
+          <span className="rounded-2xl bg-black/65 px-4 py-2 text-center text-[15px] font-medium">
+            {steps ? `Foto ${idx + 1} de ${steps.length} · ` : ''}
+            {HINTS[curMode]}
+          </span>
         </div>
       )}
 
@@ -213,8 +293,17 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-5 px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
         {!error && (
           <div role="status" className="flex flex-wrap justify-center gap-2">
-            <Pill state={light} ok="Luz correcta" warn="Poca luz: enciende la linterna" />
+            {!(light === 'warn' && !torchOn) && <Pill state={light} ok="Luz correcta" warn="Poca luz" />}
             <Pill state={sharp} ok="Imagen nítida" warn="Imagen movida: mantén el móvil quieto" />
+          </div>
+        )}
+
+        {!error && light === 'warn' && !torchOn && (
+          <div role="alert" className="flex items-center gap-2 rounded-2xl bg-rodi-yellow px-4 py-3 text-center text-[15px] font-bold text-black">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 3h8l-2 6v12h-4V9z" />
+            </svg>
+            {torchAvailable ? 'Poca luz: toca la linterna (abajo a la derecha)' : 'Poca luz: acércate a una luz o usa la de la sala'}
           </div>
         )}
 
@@ -243,7 +332,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
             disabled={!torchAvailable}
             aria-label={torchOn ? 'Apagar linterna' : 'Encender linterna'}
             aria-pressed={torchOn}
-            className={`grid h-14 w-14 place-items-center rounded-full disabled:opacity-30 ${torchOn ? 'bg-rodi-yellow text-black' : 'bg-white/15'}`}
+            className={`grid h-14 w-14 place-items-center rounded-full disabled:opacity-30 ${torchOn ? 'bg-rodi-yellow text-black' : light === 'warn' && torchAvailable ? 'animate-pulse bg-rodi-yellow text-black' : 'bg-white/15'}`}
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M8 3h8l-2 6v12h-4V9z" />
@@ -251,6 +340,9 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
           </button>
         </div>
       </div>
+
+      {/* Destello al hacer la foto */}
+      {flash && <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-white/70" />}
 
       <input ref={fileInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={onFilePicked} />
     </div>

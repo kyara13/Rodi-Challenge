@@ -1,0 +1,187 @@
+"""Level 3: tread depth at the inner, centre and outer zones from 1 to 3 photos.
+
+Photo order (PROTOCOL.md):
+- 3 photos: inner, centre, outer (one coin each). File names with inner/int, center/centro, outer/ext win over order.
+- 1 photo with 3 coins: coins left to right = inner, centre, outer
+- 1 photo with 1 coin: same value for all zones (lower confidence)
+
+Per photo, two classical readers:
+1. level3_ring: RANSAC circle on the 1 € gold ring (most accurate)
+2. level3_cv: Hough + gradient refinement, colour mask fallback (works for any coin)
+The vision model only fills a zone that neither reader could measure.
+"""
+import os
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from rodi import level3_ring, vlm
+from rodi.level3_cv import COIN, COIN_D_MM, draw_debug, find_coin_shape, find_coins, read_image
+from rodi.schemas import TreadDepth
+
+ZONES = ("inner_mm", "center_mm", "outer_mm")
+ZONE_KEYWORDS = {
+    "inner_mm": {"inner", "interior", "int", "in", "i"},
+    "center_mm": {"center", "centre", "centro", "cen", "mid", "c"},
+    "outer_mm": {"outer", "exterior", "ext", "out", "e", "o"},
+}
+RING_CONFIDENCE_FLOOR = 0.5
+
+VLM_PROMPT = f"""These are workshop photos of ONE car tyre's tread, used to measure groove depth.
+A euro coin ({COIN}, diameter {COIN_D_MM} mm) may be standing in the grooves, touching the groove floor,
+photographed at tread level: the rubber in front hides the bottom of the coin and the hidden height equals the groove depth.
+For a 1 € coin the gold outer ring is about 3.5 mm wide: if it is completely hidden, the depth is at least 3.5 mm.
+Tread wear indicator bars sit at 1.6 mm. A new tyre has about 8 mm.
+The photos are, in order: {{order}}.
+Estimate the groove depth in mm at the inner, centre and outer zones. Use null for a zone you cannot see.
+Be precise to 0.5 mm."""
+
+
+class VLMDepth(BaseModel):
+    inner_mm: float | None = None
+    center_mm: float | None = None
+    outer_mm: float | None = None
+
+
+class Reading(BaseModel):
+    depth_mm: float
+    confidence: float
+    method: str  # "ring" or "hough"
+
+
+def zone_from_name(path: str) -> str | None:
+    tokens = set(Path(path).stem.lower().replace("-", "_").replace(" ", "_").split("_"))
+    hits = [z for z, kws in ZONE_KEYWORDS.items() if tokens & kws]
+    return hits[0] if len(hits) == 1 else None
+
+
+def assign_zones(image_paths: list[str]) -> list[tuple[str, str]]:
+    """(zone, path) pairs. Named files go to their zone, the rest fill the free zones in order."""
+    paths = list(image_paths)[:3]
+    named = {p: zone_from_name(p) for p in paths}
+    if len(paths) == 3 and len({z for z in named.values() if z}) == 3:
+        return [(named[p], p) for p in paths]
+    if len(paths) == 2 and all(named.values()) and len(set(named.values())) == 2:
+        return [(named[p], p) for p in paths]
+    order = ZONES if len(paths) >= 3 else ("inner_mm", "outer_mm")
+    return list(zip(order, paths))
+
+
+def read_groove(path: str, debug_path: str | None = None) -> Reading | None:
+    """Best single-coin reading for one photo: gold-ring reader first, Hough reader as fallback."""
+    try:
+        ring = level3_ring.measure_photo(path, debug_path=debug_path)
+    except Exception:
+        ring = None
+    if ring is not None and ring.confidence >= RING_CONFIDENCE_FLOOR:
+        return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
+    try:
+        bgr = read_image(path)
+        coins = find_coin_shape(bgr) or find_coins(bgr)
+    except Exception:
+        coins = []
+    if coins:
+        best = max(coins, key=lambda c: c.confidence)
+        if debug_path:
+            try:
+                draw_debug(bgr, [best], debug_path)
+            except Exception:
+                pass
+        return Reading(depth_mm=best.depth_mm, confidence=best.confidence, method="hough")
+    if ring is not None:
+        return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
+    return None
+
+
+def _multi_coin(path: str):
+    try:
+        bgr = read_image(path)
+        coins = find_coin_shape(bgr) or find_coins(bgr)
+        return coins if len(coins) >= 3 else None
+    except Exception:
+        return None
+
+
+def _clip(v):
+    return None if v is None else round(min(max(float(v), 0.0), 10.0), 1)
+
+
+def measure_tread(image_paths: list[str], use_vlm: bool = True, debug_dir: str | None = None) -> TreadDepth:
+    image_paths = [str(p) for p in image_paths][:3]
+    if not image_paths:
+        return TreadDepth(notes=["sin fotos"])
+    zones: dict[str, float | None] = {z: None for z in ZONES}
+    confs: list[float] = []
+    methods: set[str] = set()
+    notes: list[str] = []
+
+    def debug_for(p: str) -> str | None:
+        if debug_dir is None and os.getenv("DEBUG") != "1":
+            return None
+        return str(Path(debug_dir or "data/debug") / f"{Path(p).stem}_l3.jpg")
+
+    if len(image_paths) == 1:
+        p = image_paths[0]
+        coins = _multi_coin(p)
+        if coins:
+            for z, c in zip(ZONES, coins[:3]):
+                zones[z] = c.depth_mm
+                confs.append(c.confidence)
+            methods.add("cv")
+            notes.append("3 monedas en una foto: izquierda a derecha = interior, centro, exterior")
+        else:
+            r = read_groove(p, debug_for(p))
+            if r:
+                for z in ZONES:
+                    zones[z] = r.depth_mm
+                confs.append(r.confidence * 0.6)
+                methods.add("cv")
+                notes.append("una sola moneda: mismo valor en las 3 zonas")
+            else:
+                notes.append(f"{Path(p).name}: moneda no encontrada")
+    else:
+        for z, p in assign_zones(image_paths):
+            r = read_groove(p, debug_for(p))
+            if r:
+                zones[z] = r.depth_mm
+                confs.append(r.confidence)
+                methods.add("cv")
+            else:
+                notes.append(f"{Path(p).name}: moneda no encontrada")
+
+    if use_vlm and any(v is None for v in zones.values()):
+        order = ", ".join(f"photo {i}: {z.removesuffix('_mm')}" for i, (z, _) in enumerate(assign_zones(image_paths), 1)) \
+            if len(image_paths) > 1 else "photo 1: whole tread, inner on the left"
+        try:
+            est = vlm.ask_images(VLM_PROMPT.format(order=order), image_paths, schema=VLMDepth)
+            for z in ZONES:
+                if zones[z] is None and est.get(z) is not None:
+                    zones[z] = float(est[z])
+                    confs.append(0.3)
+                    methods.add("vlm")
+        except Exception as e:
+            notes.append(f"VLM no disponible: {e}")
+
+    if zones["center_mm"] is None and zones["inner_mm"] is not None and zones["outer_mm"] is not None:
+        zones["center_mm"] = (zones["inner_mm"] + zones["outer_mm"]) / 2
+        notes.append("centro interpolado")
+
+    method = "mixed" if len(methods) > 1 else (methods.pop() if methods else "none")
+    conf = sum(confs) / 3 if confs else 0.0
+    return TreadDepth(**{z: _clip(v) for z, v in zones.items()}, method=method,
+                      confidence=round(min(conf, 1.0), 2), notes=notes)
+
+
+def measure_groove(path: str, debug_path: str | None = None, use_vlm: bool = True) -> tuple[float | None, str]:
+    """One groove photo (one zone) for the app's step-by-step flow. Returns (depth_mm, method)."""
+    r = read_groove(path, debug_path)
+    if r:
+        return _clip(r.depth_mm), "cv"
+    if not use_vlm:
+        return None, "none"
+    try:
+        est = vlm.ask_images(VLM_PROMPT.format(order="photo 1: one groove (report it as center)"), [path], schema=VLMDepth)
+        v = est.get("center_mm")
+        return (_clip(v), "vlm") if v is not None else (None, "none")
+    except Exception:
+        return None, "none"

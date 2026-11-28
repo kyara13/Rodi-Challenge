@@ -1,4 +1,7 @@
 """Reglas de negocio de neumáticos. Umbrales en un solo sitio para ajustarlos fácil."""
+from rodi import level4
+from rodi.schemas import TreadDepth as RodiTreadDepth
+
 from business.domain.models import Sidewall, TireResult, TireStatus, Tread
 
 LEGAL_MIN_MM = 1.6     # mínimo legal UE
@@ -53,6 +56,13 @@ def evaluate(result: TireResult) -> TireResult:
 
     if status == "replace" and sidewall and sidewall.rim_inches:
         actions.insert(0, f"tire_replace_{sidewall.rim_inches}")
+
+    # Texto del desgaste y km aproximados hasta 1,6 mm (rodi.level4)
+    if tread:
+        d = tread.depth_mm
+        rt = RodiTreadDepth(inner_mm=d.inner, center_mm=d.center, outer_mm=d.outer)
+        result.wear_explanation = level4.wear_pattern(rt)
+        result.remaining_km_estimate = level4.remaining_km(rt)
 
     result.status, result.reasons, result.recommended_actions = status, reasons, actions
     return result

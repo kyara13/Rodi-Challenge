@@ -30,3 +30,9 @@ dev-dist/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Salidas de análisis (fotos subidas, imágenes de detección, PDF)
+out/
+
+backend.log
+conectar-movil.log
