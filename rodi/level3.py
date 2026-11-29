@@ -76,12 +76,13 @@ def assign_zones(image_paths: list[str]) -> list[tuple[str, str]]:
     return sorted(((z, p) for z, p in taken.items()), key=lambda zp: paths.index(zp[1]))
 
 
-def read_groove_sequence(paths: list[str], debug_path: str | None = None) -> Reading | None:
-    """Multi-voter consensus reading from 1..N burst frames (or a single photo / video clip)."""
+def read_groove_sequence(paths: list[str], debug_path: str | None = None, guided: bool = False) -> Reading | None:
+    """Multi-voter consensus reading from 1..N burst frames (or a single photo / video clip).
+    guided=True: photo taken in the app, coin inside the guide circle in the middle of the frame."""
     if not paths:
         return None
     try:
-        ens = level3_ensemble.measure_paths(paths, debug_path=debug_path)
+        ens = level3_ensemble.measure_paths(paths, debug_path=debug_path, guided=guided)
     except Exception:
         ens = None
     if ens is not None and ens.confidence >= RING_CONFIDENCE_FLOOR:
@@ -96,14 +97,14 @@ def read_groove_sequence(paths: list[str], debug_path: str | None = None) -> Rea
         ring = level3_ring.measure_photo(primary, debug_path=debug_path)
     except Exception:
         ring = None
-    if ring is not None and not _gold_ring(level3_ring.load_bgr(primary), ring.cx, ring.cy, ring.r):
+    if ring is not None and not _coin_ok(level3_ring.load_bgr(primary), ring.cx, ring.cy, ring.r, guided):
         ring = None  # round, but not a 1 € coin (no gold ring around a silver centre)
     if ring is not None and ring.confidence >= RING_CONFIDENCE_FLOOR:
         return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
     try:
         bgr = read_image(primary)
         coins = find_coin_shape(bgr) or find_coins(bgr)
-        coins = [c for c in coins if _gold_ring(bgr, c.cx, c.cy, c.r)]
+        coins = [c for c in coins if _coin_ok(bgr, c.cx, c.cy, c.r, guided)]
     except Exception:
         coins = []
     if coins:
@@ -126,10 +127,13 @@ def read_groove_sequence(paths: list[str], debug_path: str | None = None) -> Rea
     return None
 
 
-def _gold_ring(bgr, cx: float, cy: float, r: float) -> bool:
-    """Same 1 € colour check the ensemble uses, for the older fallback readers."""
+def _coin_ok(bgr, cx: float, cy: float, r: float, guided: bool = False) -> bool:
+    """Same checks the ensemble uses (1 € colours, inside the guide in the app), for the older readers."""
+    h, w = bgr.shape[:2]
+    if guided and not level3_ensemble.in_guide(float(cx), float(cy), w, h):
+        return False
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
-    return level3_ensemble.looks_like_one_euro(lab, float(cx), float(cy), float(r) * 0.7125, float(r))
+    return level3_ensemble.looks_like_one_euro(lab, float(cx), float(cy), float(r) * 0.7125, float(r), relaxed=guided)
 
 
 def read_groove(path: str, debug_path: str | None = None) -> Reading | None:
@@ -217,12 +221,12 @@ def measure_tread(image_paths: list[str], use_vlm: bool = True, debug_dir: str |
 
 
 def measure_groove_sequence(
-    paths: list[str], debug_path: str | None = None, use_vlm: bool = True
+    paths: list[str], debug_path: str | None = None, use_vlm: bool = True, guided: bool = False
 ) -> tuple[float | None, str, list[str]]:
     """Measure one groove from 1..N burst frames. Returns (depth_mm, method, warnings)."""
     if not paths:
         return None, "none", []
-    r = read_groove_sequence(paths, debug_path)
+    r = read_groove_sequence(paths, debug_path, guided=guided)
     if r:
         return _clip(r.depth_mm), "cv", list(r.warnings)
     if not use_vlm:

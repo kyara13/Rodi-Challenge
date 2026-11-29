@@ -38,7 +38,7 @@ interface Props {
 }
 
 const MAX_SIDE = 1600 // fotos más ligeras: se envían antes y la cámara no se queda pillada
-const BURST_SIDE = 1024 // fotogramas de ráfaga para consenso de vídeo (ligeros y rápidos)
+const BURST_SIDE = 1600 // fotogramas de ráfaga: misma resolución que la foto principal (más píxeles por moneda)
 const TREAD_BURST_FRAMES = 8
 const TREAD_BURST_INTERVAL_MS = 95
 

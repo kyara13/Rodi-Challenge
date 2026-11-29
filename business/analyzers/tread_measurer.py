@@ -31,7 +31,7 @@ def measure_groove(
     all_paths = [str(path)] + [str(Path(p)) for p in (burst_paths or [])]
     debug_path = path.with_name(f"{path.stem}_check.jpg")
     depth, method, ens_warnings = level3.measure_groove_sequence(
-        all_paths, str(debug_path), use_vlm=use_vlm
+        all_paths, str(debug_path), use_vlm=use_vlm, guided=True  # app photo: coin inside the guide circle
     )
     q_warn = check_quality(path)
     for w in ens_warnings:

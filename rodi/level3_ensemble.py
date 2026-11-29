@@ -139,8 +139,10 @@ def detect_bimetallic_coin(
     gray: np.ndarray,
     lab: np.ndarray,
     hint: tuple[float, float, float] | None = None,
-) -> dict[str, float] | None:
-    """Locate the 1 € coin via coupled concentric bimetallic ring + radial gradient consensus."""
+    all_candidates: bool = False,
+):
+    """Locate the 1 € coin via coupled concentric bimetallic ring + radial gradient consensus.
+    all_candidates=True returns every circle that passed, best score first (for the colour check)."""
     h, w = gray.shape[:2]
     min_dim = min(h, w)
 
@@ -173,7 +175,7 @@ def detect_bimetallic_coin(
 
     hyps = _generate_hypotheses(gray.astype(np.uint8), min_dim)
     if not hyps:
-        return None
+        return [] if all_candidates else None
 
     hsv_s = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)[:, :, 1].astype(np.float32)
     sectors = []
@@ -189,6 +191,7 @@ def detect_bimetallic_coin(
     m_out = (f_fine >= 0.93) & (f_fine <= 1.07)
 
     best: dict[str, float] | None = None
+    passed: list[dict[str, float]] = []
     seen: list[tuple[float, float, float]] = []
 
     for _, cx, cy, rin, rout in hyps:
@@ -250,8 +253,13 @@ def detect_bimetallic_coin(
             if sec_score > best_sec:
                 best_sec = sec_score
 
-        if best_sec >= MIN_BIMETALLIC_SCORE and (best is None or best_sec > best["score"]):
-            best = {"cx": cx, "cy": cy, "r_in": rin, "r_out": rout, "score": best_sec}
+        if best_sec >= MIN_BIMETALLIC_SCORE:
+            cand = {"cx": cx, "cy": cy, "r_in": rin, "r_out": rout, "score": best_sec}
+            passed.append(cand)
+            if best is None or best_sec > best["score"]:
+                best = cand
+    if all_candidates:
+        return sorted(passed, key=lambda c: -c["score"])
     return best
 
 
@@ -703,11 +711,23 @@ def _save_debug_crop(bgr: np.ndarray, res: EnsembleReading, out_path: str | Path
 # A 1 € coin has a gold (brass) ring around a silver centre. Measured on the upper half of the coin, the only
 # part never hidden by rubber, in OpenCV Lab (b* - 128: positive = yellow). Real coins in workshop photos:
 # ring b* 21..22, ring - centre +7..+11. False circles (tyre bore, sidewall lettering): ring b* 8..11, +0..+4.
-MIN_RING_YELLOW = 14.0
-MIN_RING_VS_CORE_YELLOW = 4.5
+# Strict: any photo. Relaxed: app photos, where the guide circle already says where the coin is, so
+# the colour check only has to tell coin from tread pattern (dim workshop light: ring b* 12, +4..6).
+MIN_RING_YELLOW, MIN_RING_VS_CORE_YELLOW = 14.0, 4.5
+RELAXED_RING_YELLOW, RELAXED_RING_VS_CORE_YELLOW = 10.0, 3.0
+
+# In the app the guide circle puts the coin in the middle of the frame. Real coins in 11 app photos:
+# centre within 0.07 w / 0.04 h of the frame centre. Background circles (chairs, bags) were all outside.
+GUIDE_DX = 0.17  # fraction of width
+GUIDE_DY = 0.12  # fraction of height
 
 
-def looks_like_one_euro(lab: np.ndarray, cx: float, cy: float, r_in: float, r_out: float) -> bool:
+def in_guide(cx: float, cy: float, w: int, h: int) -> bool:
+    return abs(cx - w / 2) <= GUIDE_DX * w and abs(cy - h / 2) <= GUIDE_DY * h
+
+
+def looks_like_one_euro(lab: np.ndarray, cx: float, cy: float, r_in: float, r_out: float,
+                        relaxed: bool = False) -> bool:
     h, w = lab.shape[:2]
     x0, x1 = max(0, int(cx - r_out)), min(w, int(cx + r_out) + 1)
     y0, y1 = max(0, int(cy - r_out)), min(h, int(cy) + 1)
@@ -721,11 +741,15 @@ def looks_like_one_euro(lab: np.ndarray, cx: float, cy: float, r_in: float, r_ou
     if core.sum() < 20 or ring.sum() < 20:
         return False
     ring_b, core_b = float(np.median(b[ring])), float(np.median(b[core]))
+    if relaxed:
+        return ring_b >= RELAXED_RING_YELLOW and ring_b - core_b >= RELAXED_RING_VS_CORE_YELLOW
     return ring_b >= MIN_RING_YELLOW and ring_b - core_b >= MIN_RING_VS_CORE_YELLOW
 
 
-def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = None) -> EnsembleReading | None:
-    """Run the full 3-layer gatekeeper + multi-voter consensus on 1..N BGR frames."""
+def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = None,
+                   guided: bool = False) -> EnsembleReading | None:
+    """Run the full 3-layer gatekeeper + multi-voter consensus on 1..N BGR frames.
+    guided=True (app photos): the coin is inside the guide circle in the middle of the frame."""
     if not frames:
         return None
 
@@ -735,17 +759,26 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
 
     anchor_gray = cv2.cvtColor(anchor_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
     anchor_lab = cv2.cvtColor(anchor_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    coarse = detect_bimetallic_coin(anchor_bgr, anchor_gray, anchor_lab, hint=None)
-    if coarse is None:
-        return None
-
-    anchor_geom = refine_coin_geometry(
-        coarse["cx"], coarse["cy"], coarse["r_in"], coarse["r_out"], anchor_gray, anchor_lab
-    )
-    if not looks_like_one_euro(
-        anchor_lab, float(anchor_geom["cx"]), float(anchor_geom["cy"]), float(anchor_geom["r_in"]), float(anchor_geom["r_out"])
-    ):
-        return None  # a round shape, but not a 1 € coin (tyre bore, sidewall marking...): ask for a retake
+    # Every round shape that passed the detector, best first. Take the first that is really a 1 € coin
+    # (gold ring around a silver centre) and, for app photos, sits inside the guide circle. Background
+    # circles (chairs, bags, the tyre bore) used to win on score and gave nonsense depths.
+    h_a, w_a = anchor_gray.shape[:2]
+    candidates = detect_bimetallic_coin(anchor_bgr, anchor_gray, anchor_lab, hint=None, all_candidates=True)
+    if guided:
+        candidates = [c for c in candidates if in_guide(c["cx"], c["cy"], w_a, h_a)][:8]
+    else:
+        candidates = candidates[:1]  # no guide: only the detector's best circle, strict colour check
+    anchor_geom = None
+    for coarse in candidates:
+        geom = refine_coin_geometry(coarse["cx"], coarse["cy"], coarse["r_in"], coarse["r_out"], anchor_gray, anchor_lab)
+        cx_g, cy_g, rin_g, rout_g = (float(geom[k]) for k in ("cx", "cy", "r_in", "r_out"))
+        if guided and not in_guide(cx_g, cy_g, w_a, h_a):
+            continue
+        if looks_like_one_euro(anchor_lab, cx_g, cy_g, rin_g, rout_g, relaxed=guided):
+            anchor_geom = geom
+            break
+    if anchor_geom is None:
+        return None  # no 1 € coin found: ask for a retake rather than measure the wrong circle
     hint = (float(anchor_geom["cx"]), float(anchor_geom["cy"]), float(anchor_geom["r_out"]))
 
     frame_records = []
@@ -756,12 +789,18 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
         if idx == anchor_idx:
             geom = anchor_geom
         else:
-            c_f = detect_bimetallic_coin(f, gray_f, lab_f, hint=hint)
-            if c_f is None or c_f["score"] < 42.0:
-                c_f = detect_bimetallic_coin(f, gray_f, lab_f, hint=None)
+            # Burst frames are ~0.1 s apart: the coin is where the anchor found it (scaled to this frame).
+            # A frame that "finds" a circle somewhere else (background, tread pattern) is dropped,
+            # it does not get a vote.
+            sc = gray_f.shape[1] / float(w_a)
+            hint_f = (hint[0] * sc, hint[1] * sc, hint[2] * sc)
+            c_f = detect_bimetallic_coin(f, gray_f, lab_f, hint=hint_f)
             if c_f is None:
                 continue
             geom = refine_coin_geometry(c_f["cx"], c_f["cy"], c_f["r_in"], c_f["r_out"], gray_f, lab_f)
+            if (abs(float(geom["cx"]) - hint_f[0]) > 0.5 * hint_f[2] or abs(float(geom["cy"]) - hint_f[1]) > 0.5 * hint_f[2]
+                    or abs(float(geom["r_out"]) - hint_f[2]) > 0.35 * hint_f[2]):
+                continue
 
         h_f, w_f = gray_f.shape[:2]
         r_o = float(geom["r_out"])
@@ -899,7 +938,8 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
 VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".mkv", ".avi"}
 
 
-def measure_paths(paths: Iterable[str | Path], debug_path: str | Path | None = None) -> EnsembleReading | None:
+def measure_paths(paths: Iterable[str | Path], debug_path: str | Path | None = None,
+                  guided: bool = False) -> EnsembleReading | None:
     """Measure from 1..N image paths or a video file path."""
     path_list = [Path(p) for p in paths]
     if not path_list:
@@ -926,7 +966,7 @@ def measure_paths(paths: Iterable[str | Path], debug_path: str | Path | None = N
                     voters_mm={"synthetic_ring": float(legacy.depth_mm)},
                 )
         if len(path_list) == 1:
-            return measure_frames([bgr0], debug_path=debug_path)
+            return measure_frames([bgr0], debug_path=debug_path, guided=guided)
 
     frames: list[np.ndarray] = []
     for p in path_list:
@@ -937,7 +977,7 @@ def measure_paths(paths: Iterable[str | Path], debug_path: str | Path | None = N
                 frames.append(load_bgr(p))
             except Exception:
                 continue
-    return measure_frames(frames, debug_path=debug_path)
+    return measure_frames(frames, debug_path=debug_path, guided=guided)
 
 
 def measure_photo(path: str | Path, debug_path: str | Path | None = None) -> EnsembleReading | None:
