@@ -81,8 +81,8 @@ export default function TireScan() {
   const s = tire.sidewall
   const busy = (id: StepId) => status[id] === 'busy'
 
-  /** Cada foto se analiza en segundo plano mientras el mecánico ya está haciendo la siguiente. */
-  async function onStepCapture(file: File, step: CameraStep) {
+  /** Cada foto (o ráfaga corta en banda) se analiza en segundo plano mientras el mecánico sigue. */
+  async function onStepCapture(file: File, step: CameraStep, _index: number, burstFrames?: File[]) {
     startClock()
     const id = step.id as StepId
     setStatus((st) => ({ ...st, [id]: 'busy' }))
@@ -103,7 +103,7 @@ export default function TireScan() {
       return
     }
     try {
-      const g = await api.analyzeGroove(id, file)
+      const g = await api.analyzeGroove(id, file, burstFrames)
       setGroove(pos, g)
       const state: StepState = g.depth_mm === null ? 'error' : g.quality_warnings.length || g.method === 'vlm' ? 'warn' : 'ok'
       setStatus((st) => ({ ...st, [id]: state }))
