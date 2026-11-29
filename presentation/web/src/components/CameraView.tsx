@@ -269,6 +269,37 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       )
     })
 
+  // Foto a resolución completa del sensor (p. ej. 4000×3000) para el flanco y la matrícula: el vídeo de la
+  // cámara solo llega a 1920×1080 y así las letras del flanco no se leen. Si el móvil no lo permite o tarda
+  // más de 4 s, se usa el fotograma del vídeo como antes.
+  const takeFullPhoto = async (name: string): Promise<File | null> => {
+    const track = streamRef.current?.getVideoTracks()[0]
+    const IC = (window as unknown as { ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> } }).ImageCapture
+    if (!track || !IC) return null
+    try {
+      const blob = await Promise.race([
+        new IC(track).takePhoto(),
+        new Promise<null>((r) => window.setTimeout(() => r(null), 4000)),
+      ])
+      if (!blob || blob.size < 1000) return null
+      const dz = hwZoom.current ? 1 : zoomRef.current
+      if (dz <= 1.01) return new File([blob], name, { type: blob.type || 'image/jpeg' })
+      // Zoom digital: guardar solo el centro que se veía en pantalla
+      const bmp = await createImageBitmap(blob)
+      const sw = bmp.width / dz
+      const sh = bmp.height / dz
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(sw)
+      canvas.height = Math.round(sh)
+      canvas.getContext('2d')?.drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height)
+      bmp.close()
+      const cropped = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.92))
+      return cropped ? new File([cropped], name, { type: 'image/jpeg' }) : null
+    } catch {
+      return null
+    }
+  }
+
   const capture = async () => {
     const video = videoRef.current
     if (!video || video.readyState < 2 || capturingBurst) return
@@ -278,7 +309,13 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       setFlash(true)
       window.setTimeout(() => setFlash(false), 150)
       // Flanco y matrícula: resolución completa de la cámara (letras pequeñas), no la reducida
-      const snap = await grabFrame(video, curMode === 'tire' ? 4096 : MAX_SIDE, 0.92, `${curMode}-${Date.now()}.jpg`)
+      const name = `${curMode}-${Date.now()}.jpg`
+      const full = curMode === 'tire' ? await takeFullPhoto(name) : null
+      if (full) {
+        deliver(full)
+        return
+      }
+      const snap = await grabFrame(video, curMode === 'tire' ? 4096 : MAX_SIDE, 0.92, name)
       if (snap) deliver(snap.file)
       return
     }

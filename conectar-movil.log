@@ -1,0 +1,42 @@
+29/11/2026  9:33:37,78 
+List of devices attached
+RZCY3205F5K	device
+emulator-5554	device
+
+Conectando RZCY3205F5K ... 
+8000
+UsbFfs tcp:8000 tcp:8000
+
+  bash arg: -p
+  bash arg: es.rodivision.app
+  bash arg: -c
+  bash arg: android.intent.category.LAUNCHER
+  bash arg: 1
+args: [-p, es.rodivision.app, -c, android.intent.category.LAUNCHER, 1]
+ arg: "-p"
+ arg: "es.rodivision.app"
+ arg: "-c"
+ arg: "android.intent.category.LAUNCHER"
+ arg: "1"
+data="es.rodivision.app"
+data="android.intent.category.LAUNCHER"
+Events injected: 1
+## Network stats: elapsed time=25ms (0ms mobile, 0ms wifi, 25ms not connected)
+Conectando emulator-5554 ... 
+host-12 tcp:8000 tcp:8000
+
+  bash arg: -p
+  bash arg: es.rodivision.app
+  bash arg: -c
+  bash arg: android.intent.category.LAUNCHER
+  bash arg: 1
+args: [-p, es.rodivision.app, -c, android.intent.category.LAUNCHER, 1]
+ arg: "-p"
+ arg: "es.rodivision.app"
+ arg: "-c"
+ arg: "android.intent.category.LAUNCHER"
+ arg: "1"
+data="es.rodivision.app"
+data="android.intent.category.LAUNCHER"
+Events injected: 1
+## Network stats: elapsed time=54ms (0ms mobile, 0ms wifi, 54ms not connected)
