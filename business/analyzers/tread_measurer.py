@@ -23,18 +23,27 @@ def check_quality(path: Path) -> list[str]:
         return [f"No se pudo revisar la foto: {e}"]
 
 
-def measure_groove(path: Path, zone: str, use_vlm: bool = True) -> GrooveReading:
-    """Una foto = una ranura. Lo usa la app: interior, centro y exterior por separado."""
+def measure_groove(
+    path: Path, zone: str, use_vlm: bool = True, burst_paths: list[Path] | None = None
+) -> GrooveReading:
+    """Una foto o ráfaga corta (~1 s) = una ranura. Combina votos estáticos y de vídeo."""
     path = Path(path)
+    all_paths = [str(path)] + [str(Path(p)) for p in (burst_paths or [])]
     debug_path = path.with_name(f"{path.stem}_check.jpg")
-    depth, method = level3.measure_groove(str(path), str(debug_path), use_vlm=use_vlm)
+    depth, method, ens_warnings = level3.measure_groove_sequence(
+        all_paths, str(debug_path), use_vlm=use_vlm
+    )
+    q_warn = check_quality(path)
+    for w in ens_warnings:
+        if w not in q_warn:
+            q_warn.append(w)
     return GrooveReading(
         zone=zone,
         depth_mm=depth,
         method=method,
         image=url(path),
-        debug_image=url(debug_path),
-        quality_warnings=check_quality(path),
+        debug_image=url(debug_path) if debug_path.exists() else None,
+        quality_warnings=q_warn,
     )
 
 

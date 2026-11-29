@@ -28,16 +28,19 @@ interface Props {
   mode: CameraMode
   title: string
   subtitle?: string
-  onCapture?: (file: File) => void
+  onCapture?: (file: File, burstFrames?: File[]) => void
   onClose: () => void
   onManual?: () => void
   steps?: CameraStep[]
   stepStatus?: Record<string, StepState | undefined> // resultado de cada foto (se analiza en segundo plano)
   stepNote?: Record<string, string | undefined> // p. ej. "2,3 mm"
-  onStepCapture?: (file: File, step: CameraStep, index: number) => void
+  onStepCapture?: (file: File, step: CameraStep, index: number, burstFrames?: File[]) => void
 }
 
 const MAX_SIDE = 1600 // fotos más ligeras: se envían antes y la cámara no se queda pillada
+const BURST_SIDE = 1024 // fotogramas de ráfaga para consenso de vídeo (ligeros y rápidos)
+const TREAD_BURST_FRAMES = 8
+const TREAD_BURST_INTERVAL_MS = 95
 
 type Check = 'ok' | 'warn' | 'pending'
 
@@ -71,6 +74,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   const [light, setLight] = useState<Check>('pending')
   const [sharp, setSharp] = useState<Check>('pending')
   const [flash, setFlash] = useState(false)
+  const [capturingBurst, setCapturingBurst] = useState(false)
   const lastDarkBuzz = useRef(0)
 
   // Aviso de poca luz: una vibración corta al pasar a oscuro (como mucho cada 6 s)
@@ -177,35 +181,115 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     }
   }, [torchOn])
 
-  // 4. Hacer la foto a resolución completa
-  const capture = () => {
+  // 4. Hacer la foto (en modo banda captura una ráfaga corta de ~0,75 s para consenso estático + vídeo)
+  const grabFrame = (video: HTMLVideoElement, maxSide: number, quality: number, name: string): Promise<{ file: File; sharpness: number } | null> =>
+    new Promise((resolve) => {
+      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(2, Math.round(video.videoWidth * scale))
+      canvas.height = Math.max(2, Math.round(video.videoHeight * scale))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        resolve(null)
+        return
+      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+
+      // Medir nitidez rápida en el centro (donde está la moneda) para elegir el mejor fotograma ancla
+      const cw = Math.min(120, canvas.width)
+      const ch = Math.min(120, canvas.height)
+      const sx = Math.floor((canvas.width - cw) / 2)
+      const sy = Math.floor((canvas.height - ch) / 2)
+      const patch = ctx.getImageData(sx, sy, cw, ch).data
+      let lap = 0
+      for (let y = 1; y < ch - 1; y++) {
+        for (let x = 1; x < cw - 1; x++) {
+          const p = (y * cw + x) * 4
+          const pL = (y * cw + (x - 1)) * 4
+          const pR = (y * cw + (x + 1)) * 4
+          const pU = ((y - 1) * cw + x) * 4
+          const pD = ((y + 1) * cw + x) * 4
+          const gC = patch[p] + patch[p + 1]
+          const gN = patch[pL] + patch[pL + 1] + patch[pR] + patch[pR + 1] + patch[pU] + patch[pU + 1] + patch[pD] + patch[pD + 1]
+          lap += Math.abs(4 * gC - gN)
+        }
+      }
+      const frameSharp = lap / Math.max(1, (cw - 2) * (ch - 2))
+
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            resolve(null)
+            return
+          }
+          resolve({ file: new File([blob], name, { type: 'image/jpeg' }), sharpness: frameSharp })
+        },
+        'image/jpeg',
+        quality,
+      )
+    })
+
+  const capture = async () => {
     const video = videoRef.current
-    if (!video || video.readyState < 2) return
+    if (!video || video.readyState < 2 || capturingBurst) return
     vibrate('tap')
+
+    if (curMode !== 'tread') {
+      setFlash(true)
+      window.setTimeout(() => setFlash(false), 150)
+      const snap = await grabFrame(video, MAX_SIDE, 0.88, `${curMode}-${Date.now()}.jpg`)
+      if (snap) deliver(snap.file)
+      return
+    }
+
+    // Modo banda: si hay poca luz y el móvil tiene linterna, encenderla automáticamente durante la ráfaga
+    setCapturingBurst(true)
+    const track = streamRef.current?.getVideoTracks()[0]
+    if (track && torchAvailable && !torchOn && light === 'warn') {
+      try {
+        await track.applyConstraints({ advanced: [{ torch: true } as MediaTrackConstraintSet] })
+        setTorchOn(true)
+      } catch {
+        /* continuar sin linterna */
+      }
+    }
+
+    const captured: { file: File; sharpness: number }[] = []
+    const stamp = Date.now()
+    for (let i = 0; i < TREAD_BURST_FRAMES; i++) {
+      if (i > 0) await new Promise((r) => window.setTimeout(r, TREAD_BURST_INTERVAL_MS))
+      if (!videoRef.current || videoRef.current.readyState < 2) break
+      const snap = await grabFrame(
+        videoRef.current,
+        i === 0 ? MAX_SIDE : BURST_SIDE,
+        0.85,
+        `tread-${stamp}-${i}.jpg`,
+      )
+      if (snap) captured.push(snap)
+    }
+
     setFlash(true)
-    window.setTimeout(() => setFlash(false), 150)
-    const scale = Math.min(1, MAX_SIDE / Math.max(video.videoWidth, video.videoHeight))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(video.videoWidth * scale)
-    canvas.height = Math.round(video.videoHeight * scale)
-    canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
-    canvas.toBlob(
-      (blob) => {
-        if (blob) deliver(new File([blob], `${curMode}-${Date.now()}.jpg`, { type: 'image/jpeg' }))
-      },
-      'image/jpeg',
-      0.88,
-    )
+    window.setTimeout(() => setFlash(false), 140)
+    setCapturingBurst(false)
+
+    if (!captured.length) return
+    let bestIdx = 0
+    for (let i = 1; i < captured.length; i++) {
+      if (captured[i].sharpness > captured[bestIdx].sharpness) bestIdx = i
+    }
+    const primary = captured[bestIdx].file
+    const rest = captured.filter((_, idx0) => idx0 !== bestIdx).map((c) => c.file)
+    deliver(primary, rest)
   }
 
-  /** Entrega la foto: en ráfaga pasa sola a la siguiente; al acabar (o sin ráfaga) se cierra. */
-  function deliver(file: File) {
+  /** Entrega la foto (y la ráfaga si la hay): en ráfaga pasa sola a la siguiente; al acabar se cierra. */
+  function deliver(file: File, burstFrames?: File[]) {
     if (steps && step) {
-      onStepCapture?.(file, step, idx)
+      onStepCapture?.(file, step, idx, burstFrames)
       if (idx < steps.length - 1) setIdx(idx + 1)
       else onClose()
     } else {
-      onCapture?.(file)
+      onCapture?.(file, burstFrames)
     }
   }
 
@@ -326,11 +410,11 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
 
           <button
             onClick={capture}
-            disabled={Boolean(error)}
+            disabled={Boolean(error) || capturingBurst}
             aria-label="Hacer la foto"
-            className="grid h-[82px] w-[82px] place-items-center rounded-full border-[5px] border-white disabled:opacity-40"
+            className="grid h-[82px] w-[82px] place-items-center rounded-full border-[5px] border-white disabled:opacity-60"
           >
-            <span className="h-[62px] w-[62px] rounded-full bg-rodi-yellow" />
+            <span className={`h-[62px] w-[62px] rounded-full bg-rodi-yellow transition-transform ${capturingBurst ? 'scale-90 animate-pulse' : ''}`} />
           </button>
 
           <button
@@ -388,6 +472,17 @@ function Overlay({ mode }: { mode: CameraMode }) {
             <div className="absolute -top-2 left-1/2 h-[22%] w-[60%] -translate-x-1/2 rounded-t-full border-t-8 border-rodi-yellow" />
             <span className="absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-rodi-yellow px-2 py-1 text-xs font-bold uppercase tracking-wide text-black">
               Texto del lateral aquí
+            </span>
+          </>
+        )}
+        {mode === 'tread' && (
+          <>
+            {/* Anillo interior bimetálico de 1 € (71,25 %) para evitar inclinar el móvil */}
+            <div className="absolute left-1/2 top-1/2 h-[71.25%] w-[71.25%] -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-dashed border-white/75" />
+            {/* Guía horizontal a ras de la banda de rodadura */}
+            <div className="absolute inset-x-[-18%] top-[78%] border-t-2 border-emerald-400/85" />
+            <span className="absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-rodi-yellow px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-black">
+              Moneda 1 € recta
             </span>
           </>
         )}

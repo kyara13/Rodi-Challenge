@@ -50,12 +50,18 @@ def sidewall(file: UploadFile = File(...)):
 
 
 @router.post("/groove", response_model=GrooveReading)
-def groove(zone: Literal["inner", "center", "outer"] = Query(...), file: UploadFile = File(...),
-           use_vlm: bool = True):
-    """Nivel 3, paso a paso: UNA foto de UNA ranura (moneda de 1 € de pie en el surco).
-    Devuelve la profundidad, la foto de control (moneda + banda marcadas) y avisos de calidad."""
-    path = _save([file], f"groove_{zone}", [zone])[0]
-    return tread_measurer.measure_groove(path, zone, use_vlm=use_vlm)
+def groove(
+    zone: Literal["inner", "center", "outer"] = Query(...),
+    file: UploadFile = File(...),
+    frames: list[UploadFile] = File(default=[]),
+    use_vlm: bool = True,
+):
+    """Nivel 3, paso a paso: UNA foto o ráfaga corta (~1 s) de UNA ranura (moneda de 1 € en el surco).
+    Devuelve la profundidad por consenso, la foto de control (moneda + banda marcadas) y avisos de calidad."""
+    all_files = [file, *frames]
+    names = [zone] + [f"{zone}_f{i + 1}" for i in range(len(frames))]
+    saved = _save(all_files, f"groove_{zone}", names)
+    return tread_measurer.measure_groove(saved[0], zone, use_vlm=use_vlm, burst_paths=saved[1:])
 
 
 @router.post("/tread", response_model=Tread)

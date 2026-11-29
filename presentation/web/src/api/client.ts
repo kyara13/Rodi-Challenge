@@ -98,9 +98,19 @@ export const api = {
     ),
   /** Nivel 2: foto del flanco */
   analyzeSidewall: (file: File) => postFile<Sidewall>('/analyze/sidewall', file),
-  /** Nivel 3: una foto de una ranura (moneda de 1 € en el surco) */
-  analyzeGroove: (zone: Zone, file: File) =>
-    postFile<GrooveReading>(`/analyze/groove?zone=${zone}&use_vlm=${getSettings().allowAiDepth}`, file),
+  /** Nivel 3: una foto o ráfaga corta (~0,8 s) de una ranura (moneda de 1 € en el surco) */
+  analyzeGroove: async (zone: Zone, file: File, burstFrames?: File[]) => {
+    const form = new FormData()
+    form.append('file', file)
+    burstFrames?.forEach((f) => form.append('frames', f))
+    return check<GrooveReading>(
+      await request(
+        `${apiUrl()}/analyze/groove?zone=${zone}&use_vlm=${getSettings().allowAiDepth}`,
+        { method: 'POST', body: form },
+      ),
+      'groove',
+    )
+  },
   /** Nivel 3: 1-3 fotos de golpe */
   analyzeTread: async (files: File[]) => {
     const form = new FormData()
