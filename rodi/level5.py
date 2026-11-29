@@ -73,7 +73,8 @@ Set bbox to null only if no plausible area can be located in the frame. Return o
 structured response."""
 
 # Settings (.env). Defaults keep the old behaviour where nothing is set.
-VIDEO_MODEL = os.getenv("GEMINI_MODEL_VIDEO") or None      # stronger model only for the video, e.g. gemini-3.8-flash
+# Stronger than the plate model, but still a Flash: the video makes 10-20 calls and must finish in minutes
+VIDEO_MODEL = os.getenv("GEMINI_MODEL_VIDEO", "gemini-3.8-flash") or None
 SAMPLE_FPS = float(os.getenv("L5_SAMPLE_FPS", "1.0"))      # frames per second for the window pass
 WINDOW_SIZE = 6
 WINDOW_OVERLAP = int(os.getenv("L5_WINDOW_OVERLAP", "1"))  # frames shared by consecutive windows

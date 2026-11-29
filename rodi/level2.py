@@ -29,6 +29,10 @@ Return:
 """
 
 
+# Small moulded lettering: send the photo bigger than the default, to the strong model
+SIDEWALL_MAX_SIDE = 2048
+
+
 class SidewallText(BaseModel):
     size_text: str | None = None
     load_speed_text: str | None = None
@@ -98,13 +102,14 @@ def read_sidewall(image_path: str, reads: int = 1) -> TyreSpec:
     specs, errors = [], []
     for view in views:
         try:
-            specs.append(spec_from_transcription(vlm.ask_images(PROMPT, view, schema=SidewallText)))
+            specs.append(spec_from_transcription(vlm.ask_images(PROMPT, view, schema=SidewallText, strong=True, max_side=SIDEWALL_MAX_SIDE)))
         except Exception as e:
             errors.append(str(e))
     if specs and all(sp.width_mm is None for sp in specs):  # maybe the photo is upside down
         flipped = img.rotate(180)
         try:
-            rotated = spec_from_transcription(vlm.ask_images(PROMPT, [enhance(flipped), flipped], schema=SidewallText))
+            rotated = spec_from_transcription(vlm.ask_images(PROMPT, [enhance(flipped), flipped], schema=SidewallText, strong=True,
+                                                                 max_side=SIDEWALL_MAX_SIDE))
             if rotated.width_mm is not None:
                 rotated.notes.append("leído con la foto girada 180°")
             specs.append(rotated)

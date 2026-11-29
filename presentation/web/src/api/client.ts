@@ -97,7 +97,8 @@ export const api = {
       'sidewall-text',
     ),
   /** Nivel 2: foto del flanco */
-  analyzeSidewall: (file: File) => postFile<Sidewall>('/analyze/sidewall', file),
+  // Modelo fuerte (más lento, más preciso): hasta 2 min
+  analyzeSidewall: (file: File) => postFile<Sidewall>('/analyze/sidewall', file, 'file', 120000),
   /** Nivel 3: una foto o ráfaga corta (~0,8 s) de una ranura (moneda de 1 € en el surco) */
   analyzeGroove: async (zone: Zone, file: File, burstFrames?: File[]) => {
     const form = new FormData()
@@ -107,6 +108,7 @@ export const api = {
       await request(
         `${apiUrl()}/analyze/groove?zone=${zone}&use_vlm=${getSettings().allowAiDepth}`,
         { method: 'POST', body: form },
+        120000,
       ),
       'groove',
     )

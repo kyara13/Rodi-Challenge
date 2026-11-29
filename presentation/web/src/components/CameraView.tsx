@@ -247,7 +247,8 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     if (curMode !== 'tread') {
       setFlash(true)
       window.setTimeout(() => setFlash(false), 150)
-      const snap = await grabFrame(video, MAX_SIDE, 0.88, `${curMode}-${Date.now()}.jpg`)
+      // Flanco y matrícula: resolución completa de la cámara (letras pequeñas), no la reducida
+      const snap = await grabFrame(video, curMode === 'tire' ? 4096 : MAX_SIDE, 0.92, `${curMode}-${Date.now()}.jpg`)
       if (snap) deliver(snap.file)
       return
     }

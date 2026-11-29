@@ -19,6 +19,10 @@ PROVIDER = os.getenv("VLM_PROVIDER", "gemini").lower()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Tried in order when the main model is overloaded (503), retired (404) or rate-limited
 GEMINI_FALLBACKS = [m.strip() for m in os.getenv("GEMINI_FALLBACKS", "gemini-3.1-flash-lite,gemini-3.8-flash,gemini-3.5-flash,gemini-4-hydrogen").split(",") if m.strip()]
+# Strong model for the hard reads (sidewall lettering, AI depth estimate). Plates stay on GEMINI_MODEL (fast).
+GEMINI_MODEL_STRONG = os.getenv("GEMINI_MODEL_STRONG", "gemini-4-argon")
+GEMINI_STRONG_FALLBACKS = [m.strip() for m in os.getenv(
+    "GEMINI_STRONG_FALLBACKS", "gemini-3.1-pro-preview,gemini-3.8-flash").split(",") if m.strip()]
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 MAX_SIDE = int(os.getenv("VLM_MAX_SIDE", "1400"))
 
@@ -58,12 +62,14 @@ def _switch_model(err: Exception) -> bool:
                                         "429", "RESOURCE_EXHAUSTED", "timed out", "Timeout"))
 
 
-def _gemini_generate(contents, schema, model: str | None = None):
-    """Try the main model (or `model`), then the fallbacks. A busy model is skipped instead of waited on."""
+def _gemini_generate(contents, schema, model: str | None = None, strong: bool = False):
+    """Try the main model (or `model`), then the fallbacks. A busy model is skipped instead of waited on.
+    strong=True starts with GEMINI_MODEL_STRONG and its fallbacks before the normal ones."""
     client = _gemini_client()
     last_err = None
-    first = model or GEMINI_MODEL
-    models = [first] + [m for m in GEMINI_FALLBACKS if m != first]
+    first = model or (GEMINI_MODEL_STRONG if strong else GEMINI_MODEL)
+    chain = (GEMINI_STRONG_FALLBACKS if strong else []) + GEMINI_FALLBACKS
+    models = [first] + [m for m in dict.fromkeys(chain) if m != first]
     for rnd in range(2):
         for model in models:
             try:
@@ -121,7 +127,7 @@ def _gemini_config(schema):
 
 
 def ask_images(prompt: str, images: list, schema: type[BaseModel] | None = None, model: str | None = None,
-               max_side: int | None = None):
+               max_side: int | None = None, strong: bool = False):
     """images: file paths or PIL images. Returns a dict when schema is given, else text.
     model: use this Gemini model first (default GEMINI_MODEL). max_side: image size sent (default VLM_MAX_SIDE)."""
     pil = [load_image(i, max_side or MAX_SIDE) for i in images]
@@ -148,7 +154,7 @@ def ask_images(prompt: str, images: list, schema: type[BaseModel] | None = None,
             from google.genai import types
 
             parts = [types.Part.from_bytes(data=jpeg_bytes(im), mime_type="image/jpeg") for im in pil]
-            return _parse(_gemini_generate(parts + [prompt], schema, model), schema)
+            return _parse(_gemini_generate(parts + [prompt], schema, model, strong), schema)
         except VLMError:
             raise
         except Exception as e:  # network, rate limit, bad JSON: retry

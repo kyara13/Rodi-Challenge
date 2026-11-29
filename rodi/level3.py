@@ -197,7 +197,7 @@ def measure_tread(image_paths: list[str], use_vlm: bool = True, debug_dir: str |
         order = ", ".join(f"photo {i}: {z.removesuffix('_mm')}" for i, (z, _) in enumerate(assign_zones(image_paths), 1)) \
             if len(image_paths) > 1 else "photo 1: whole tread, inner on the left"
         try:
-            est = vlm.ask_images(VLM_PROMPT.format(order=order), image_paths, schema=VLMDepth)
+            est = vlm.ask_images(VLM_PROMPT.format(order=order), image_paths, schema=VLMDepth, strong=True)
             for z in ZONES:
                 if zones[z] is None and est.get(z) is not None:
                     zones[z] = float(est[z])
@@ -229,7 +229,8 @@ def measure_groove_sequence(
         return None, "none", []
     try:
         est = vlm.ask_images(
-            VLM_PROMPT.format(order="photo 1: one groove (report it as center)"), [paths[0]], schema=VLMDepth
+            VLM_PROMPT.format(order="photo 1: one groove (report it as center)"), [paths[0]], schema=VLMDepth,
+            strong=True,
         )
         v = est.get("center_mm")
         return ((_clip(v), "vlm", []) if v is not None else (None, "none", []))

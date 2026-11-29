@@ -37,6 +37,7 @@ W_RING_NOMINAL_MM = 3.45  # 1 € brass annulus nominal reference width (ECB 3.3
 MAX_SIDE = 1024
 MAX_DEPTH_MM = 10.5
 MIN_BIMETALLIC_SCORE = 42.0
+LOOK_IN_MM = float(os.getenv("L3_LOOK_IN_MM", "2.0"))  # see measure_frames; 0 turns it off
 
 
 @dataclass
@@ -842,22 +843,28 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
     raw_consensus = _tukey_consensus(vals, ws, cutoff_mm=1.15)
     spread_mm = float(np.percentile(vals, 75) - np.percentile(vals, 25)) if len(vals) >= 2 else 0.0
 
-    # Smooth proportional 3D tire-crown curvature & grazing-view compensation
-    # Vanishes smoothly -> 0 on worn/illegal (<1.6 mm) tires; compensates ~27% 3D crown drop at 4+ mm
-    ramp = float(np.clip((raw_consensus - 1.35) / 2.25, 0.0, 1.0))
-    final_depth = raw_consensus * (1.0 + 0.275 * ramp)
+    # Look-in compensation. The phone is never exactly at tread height: looking slightly down into the
+    # groove, the rib in front hides less of the coin than the real depth, so the edge seen sits LOWER on
+    # the coin than the true surface. That shift is a fixed amount (rib edge distance x tan(view angle)),
+    # not a percentage, so it is added. It fades out when almost nothing is hidden (raw < ~0.5 mm), so a
+    # bald tyre is never pushed up into "legal". LOOK_IN_MM: workshop trials against a depth gauge.
+    look_in = LOOK_IN_MM * float(np.clip((raw_consensus - 0.2) / 0.6, 0.0, 1.0))
+    final_depth = raw_consensus + look_in
 
     if not 0.0 <= final_depth <= MAX_DEPTH_MM:
         return None
 
     best_g = best_rec["geom"]
     b_cx, b_cy, b_ro, b_ri = float(best_g["cx"]), float(best_g["cy"]), float(best_g["r_out"]), float(best_g["r_in"])
-    vis_depth = min(raw_consensus, COIN_DIAMETER_MM * 0.48)
+    vis_depth = min(final_depth, COIN_DIAMETER_MM * 0.48)  # the green line marks the corrected surface
     surface_y = b_cy + b_ro - (vis_depth / COIN_DIAMETER_MM) * (2.0 * b_ro)
 
     warnings: list[str] = []
     if final_depth < 0.25:
         warnings.append("Moneda entera a la vista: pon el móvil a ras de la banda")
+    elif LOOK_IN_MM > 0 and raw_consensus < 0.8:
+        # Little of the coin is hidden: the look-in correction is the least sure here, right around 1.6 mm
+        warnings.append("Medida poco segura: repite con el móvil más bajo, a ras de la banda")
     if mean_tilt > 19.0:
         warnings.append("Móvil algo inclinado respecto a la banda: mantenlo a ras del neumático")
     if spread_mm > 1.35:
