@@ -94,7 +94,7 @@ def _vote(specs: list[TyreSpec]) -> TyreSpec:
 def read_sidewall(image_path: str, reads: int = 1) -> TyreSpec:
     """Read the sidewall: one call with the enhanced + original photo (two views, one request).
     reads > 1 adds a sharpened grey view and votes per field."""
-    img = vlm.load_image(image_path)
+    img = vlm.load_image(image_path, SIDEWALL_MAX_SIDE)  # sin el tamaño se reducía a 1400 px y se perdían medida y DOT
     from PIL import ImageFilter, ImageOps
 
     gray_sharp = ImageOps.autocontrast(img.convert("L")).filter(ImageFilter.UnsharpMask(radius=2, percent=180)).convert("RGB")
