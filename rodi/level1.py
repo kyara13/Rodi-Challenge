@@ -6,18 +6,38 @@ from rodi.schemas import TyreSpec
 from rodi.tables import BRANDS, LOAD_INDEX_KG, SPEED_KMH
 
 SIZE_RE = re.compile(
-    r"(?<![\dA-Z])(P|LT|ST|T)?\s*(\d{3})\s*[/\\]\s*(\d{2})\s*(ZR|RF|R|D|B|-)?\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
+    r"(?<![\dA-Z])(P|LT|ST|T)?\s*(\d{3})\s*[/\\]\s*(\d{2})\s*[/\\-]?\s*(ZR|RF|R|D|B)?\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
 )
-# "205 55 R16": a space instead of the slash, as OCR or the vision model often gives it. Then the
-# construction letter is required, so random number groups are not read as a size.
-SIZE_SPACE_RE = re.compile(
-    r"(?<![\dA-Z])(P|LT|ST|T)?\s*(\d{3})\s+(\d{2})\s*(ZR|RF|R|D|B)\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
+# Hyphenated sizes ("205-55-16", "205-55R16", "205-55-R16"): require second hyphen or construction letter
+SIZE_HYPHEN_RE = re.compile(
+    r"(?<![\dA-Z])(P|LT|ST|T)?\s*(\d{3})\s*-\s*(\d{2})\s*(?=-|ZR|RF|R|D|B)-?\s*(ZR|RF|R|D|B)?\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
+)
+# Without slash ("205 55 R16", "20555R16", "T12580D17"): construction letter is mandatory
+SIZE_NO_SLASH_RE = re.compile(
+    r"(?<![\dA-Z])(P|LT|ST|T)?\s*(\d{3})\s*(\d{2})\s*(ZR|RF|R|D|B)\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
 )
 # Speed letter must not be glued to digits ("R16" is a rim, not load 55 + speed R)
 LOAD_SPEED_RE = re.compile(r"(?<!\d)(\d{2,3})(?:\s*/\s*(\d{2,3}))?\s*\(?\s*([A-Z])\s*\)?(?![A-Z0-9])")
-DOT_RE = re.compile(r"\bDOT\b(.*)", re.S)
+DOT_RE = re.compile(r"(?<![A-Z])D[\s.]{0,2}[O0][\s.]{0,2}T(.*)", re.S)
 FOUR_DIGITS_RE = re.compile(r"(?<![\d/])(\d{4})(?![\d/])")
+# After "DOT": date glued to plant/option code ("XEX92619" -> 2619) or split ("34 23")
+DOT_GLUED_RE = re.compile(r"(?<![\d/])\d(\d{4})(?![\d/])")
+DOT_SPLIT_RE = re.compile(r"(?<![\d/])(\d{2})[ .-](\d{2})(?![\d/])")
 THREE_DIGITS_RE = re.compile(r"(?<![\d/])(\d{3})(?![\d/])")
+
+
+def _valid_size(prefix: str | None, width: int, aspect: int, rim: int) -> bool:
+    if not (105 <= width <= 375 and 25 <= aspect <= 95 and 10 <= rim <= 26):
+        return False
+    return width % 10 == 5 or (prefix == "T" and width % 10 == 0)
+
+
+def _find_size(t: str) -> re.Match | None:
+    for rx in (SIZE_RE, SIZE_HYPHEN_RE, SIZE_NO_SLASH_RE):
+        for m in rx.finditer(t):
+            if _valid_size(m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(5))):
+                return m
+    return None
 
 
 def _normalize(text: str) -> str:
@@ -52,14 +72,14 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
     t = _normalize(text)
     rest = t
 
-    # Size: 205/55 R16
-    size = SIZE_RE.search(t) or SIZE_SPACE_RE.search(t)
+    # Size: 205/55 R16 (or glued/hyphenated/no-slash variants)
+    size = _find_size(t)
     if size:
         spec.prefix = size.group(1)
         spec.width_mm = int(size.group(2))
         spec.aspect_ratio = int(size.group(3))
         cons = size.group(4)
-        spec.construction = "R" if cons in (None, "-") else cons
+        spec.construction = cons or "R"
         if cons == "RF":
             spec.runflat = True
         spec.rim_in = int(size.group(5))
@@ -73,7 +93,7 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
         before = ""
 
     # Load index + speed symbol: 91V, 91/88T, 92(Y)
-    for m in LOAD_SPEED_RE.finditer(rest):
+    for m in LOAD_SPEED_RE.finditer(rest + (" " + before if before else "")):
         load, dual, sym = int(m.group(1)), m.group(2), m.group(3)
         if load in LOAD_INDEX_KG and sym in SPEED_KMH:
             spec.load_index = load
@@ -93,6 +113,10 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
     dot = DOT_RE.search(t)
     search_zone = dot.group(1) if dot else before + " " + rest
     candidates = [c for c in FOUR_DIGITS_RE.findall(search_zone) if _valid_dot(c, today)]
+    if not candidates and dot:
+        loose = [(m.start(), m.group(1)) for m in DOT_GLUED_RE.finditer(search_zone)]
+        loose += [(m.start(), m.group(1) + m.group(2)) for m in DOT_SPLIT_RE.finditer(search_zone)]
+        candidates = [c for _, c in sorted(loose) if _valid_dot(c, today)]
     if candidates:
         week, year = _valid_dot(candidates[-1], today)
         spec.dot_week, spec.dot_year = week, year

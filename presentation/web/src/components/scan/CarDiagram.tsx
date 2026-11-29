@@ -9,6 +9,7 @@ export interface WheelInfo {
   min: number | null
   done: boolean
   highlight?: boolean
+  sizeLabel?: string | null
 }
 
 /** Coche visto desde arriba con las 4 ruedas: cada tarjeta lleva a escanear o corregir esa rueda. */
@@ -33,12 +34,23 @@ export default function CarDiagram({ wheels, linkTo }: { wheels: Record<TirePosi
           {w.done && <Check size={14} strokeWidth={3} className="text-[#1B6B3A]" aria-label={t('scan.done')} />}
         </span>
         {w.done ? (
-          <>
-            <span className="text-[22px] leading-tight font-extrabold">
-              {formatMm(w.min)} <span className="text-[13px] font-semibold">mm</span>
-            </span>
-            <LevelChip mm={w.min} small />
-          </>
+          w.min !== null ? (
+            <>
+              <span className="text-[22px] leading-tight font-extrabold">
+                {formatMm(w.min)} <span className="text-[13px] font-semibold">mm</span>
+              </span>
+              <LevelChip mm={w.min} small />
+            </>
+          ) : (
+            <>
+              <span className="truncate text-[15px] leading-snug font-extrabold">
+                {w.sizeLabel || 'OK'}
+              </span>
+              <span className="self-start rounded-md bg-[#E3F4EA] px-2 py-0.5 text-[11px] font-bold text-[#1B6B3A]">
+                {t('scan.sidewallReadChip')}
+              </span>
+            </>
+          )
         ) : (
           <span className="py-2 text-sm font-semibold text-[#5E5F63]">{t('scan.tapToScan')}</span>
         )}

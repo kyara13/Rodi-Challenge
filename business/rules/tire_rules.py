@@ -14,13 +14,14 @@ WEAR_TOLERANCE_MM = 0.8  # diferencia entre zonas para considerar desgaste irreg
 
 def wear_pattern(tread: Tread) -> str | None:
     d = tread.depth_mm
-    if None in (d.inner, d.center, d.outer):
+    if d.inner is None or d.outer is None:
         return None
-    edges = (d.inner + d.outer) / 2
-    if d.center - edges > WEAR_TOLERANCE_MM:
-        return "edges"      # bordes gastados → presión baja
-    if edges - d.center > WEAR_TOLERANCE_MM:
-        return "center"     # centro gastado → presión alta
+    if d.center is not None:
+        edges = (d.inner + d.outer) / 2
+        if d.center - edges > WEAR_TOLERANCE_MM:
+            return "edges"      # bordes gastados → presión baja
+        if edges - d.center > WEAR_TOLERANCE_MM:
+            return "center"     # centro gastado → presión alta
     if d.outer - d.inner > WEAR_TOLERANCE_MM:
         return "inner"      # → alineación
     if d.inner - d.outer > WEAR_TOLERANCE_MM:

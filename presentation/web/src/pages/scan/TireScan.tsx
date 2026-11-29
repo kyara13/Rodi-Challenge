@@ -17,10 +17,11 @@ import { POSITIONS, tireDepths, tireDone, useScan, ZONES } from '../../store/sca
 
 type StepId = 'sidewall' | Zone
 
-/** Misma regla que rodi.level4.wear_pattern, para avisar al momento (el texto final lo da el backend). */
+/** Misma regla que rodi.level4.wear_pattern (2 zonas interior/exterior o 3 con centro), para avisar al momento. */
 function wearHint(i: number | null, c: number | null, o: number | null): string | null {
-  if (i === null || c === null || o === null) return null
+  if (i === null || o === null) return null
   if (Math.abs(i - o) > 1) return i < o ? 'wear.inner' : 'wear.outer'
+  if (c === null) return null
   if (c < Math.min(i, o) - 0.8) return 'wear.center'
   if (c > Math.max(i, o) + 0.8) return 'wear.edges'
   return null
@@ -45,16 +46,6 @@ export default function TireScan() {
       ? { id, mode: 'tire', title: t('scan.sidewall'), voice: 'step_sidewall' }
       : { id, mode: 'tread', title: t(`tire.${id}`), voice: `step_${id}` }
 
-  /** Fotos que faltan de esta rueda, en orden: flanco, interior, centro, exterior. */
-  function missingSteps(): CameraStep[] {
-    const tr = draft.tires[position as TirePosition]
-    if (!tr) return []
-    const ids: StepId[] = []
-    if (!tr.sidewall && !tr.code) ids.push('sidewall')
-    for (const z of ZONES) if (typeof tr.grooves[z]?.depth_mm !== 'number') ids.push(z)
-    return ids.map(stepFor)
-  }
-
   function openBurst(steps: CameraStep[]) {
     if (!steps.length) return
     setStatus((st) => {
@@ -65,12 +56,13 @@ export default function TireScan() {
     setBurst(steps)
   }
 
-  // Al entrar en una rueda sin hacer, la cámara se abre sola con las 4 fotos seguidas
+  // Al entrar en una rueda sin hacer, la cámara se abre solo para la foto rápida del flanco
   useEffect(() => {
+    setNotice(null)
     if (!position || autoOpened.current === position) return
     autoOpened.current = position
     const t0 = draft.tires[position as TirePosition]
-    if (t0 && !t0.sidewall && !t0.code && Object.keys(t0.grooves).length === 0) openBurst(missingSteps())
+    if (t0 && !t0.sidewall && !t0.code && Object.keys(t0.grooves).length === 0) openBurst([stepFor('sidewall')])
   }, [position])
 
   // Rueda terminada: decirlo y a cuál ir después (solo al pasar de "falta algo" a "hecha")
@@ -93,6 +85,7 @@ export default function TireScan() {
   const hint = wearHint(depth.inner, depth.center, depth.outer)
   const s = tire.sidewall
   const busy = (id: StepId) => status[id] === 'busy'
+  const missingGrooves = ZONES.filter((z) => typeof tire.grooves[z]?.depth_mm !== 'number')
 
   /** Cada foto (o ráfaga corta en banda) se analiza en segundo plano mientras el mecánico sigue. */
   async function onStepCapture(file: File, step: CameraStep, _index: number, burstFrames?: File[]) {
@@ -110,6 +103,12 @@ export default function TireScan() {
         setNote((n) => ({ ...n, sidewall: ok ? size || undefined : undefined }))
         vibrate(ok ? 'success' : 'warning')
         say(ok ? 'sidewall_ok' : 'sidewall_bad')
+        if (!ok) {
+          const reason = spec.notes?.find((n) => n && n !== 'texto vacío')
+          setNotice(makeNotice('warning', reason ? `${t('scan.sidewallError')}: ${reason}` : t('scan.sidewallUnclear')))
+        } else {
+          setNotice(null)
+        }
       } catch (e) {
         setStatus((st) => ({ ...st, sidewall: 'error' }))
         vibrate('error')
@@ -163,15 +162,6 @@ export default function TireScan() {
 
       <Notice notice={notice} onClose={closeNotice} />
 
-      {missingSteps().length > 0 && (
-        <button
-          type="button"
-          onClick={() => openBurst(missingSteps())}
-          className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-rodi-dark text-[17px] font-bold text-white"
-        >
-          <Camera size={22} /> {t('scan.takeAll', { count: missingSteps().length })}
-        </button>
-      )}
       {anyBusy && !burst && (
         <p role="status" className="flex items-center gap-2 rounded-xl bg-[#E6EEFB] p-3 text-sm font-semibold text-[#1F4E9C]">
           <Loader2 size={18} className="animate-spin" /> {t('scan.analyzingPhotos')}
@@ -199,10 +189,28 @@ export default function TireScan() {
         )}
       </section>
 
-      {/* ---------- Banda (nivel 3) ---------- */}
+      {/* ---------- Banda (nivel 3 · opcional) ---------- */}
       <section className="flex flex-col gap-3 rounded-2xl bg-white p-4">
-        <h2 className="text-sm font-bold tracking-wide text-[#5E5F63] uppercase">{t('scan.tread')}</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold tracking-wide text-[#5E5F63] uppercase">{t('scan.tread')}</h2>
+          <span className="rounded-full bg-[#F4F4F2] px-2.5 py-0.5 text-xs font-semibold text-[#5E5F63]">
+            {t('scan.optional')}
+          </span>
+        </div>
         <p className="text-sm leading-snug text-[#3F4044]">{t('scan.protocol')}</p>
+        <button
+          type="button"
+          onClick={() => openBurst((missingGrooves.length ? missingGrooves : ZONES).map(stepFor))}
+          disabled={ZONES.some((z) => busy(z))}
+          className="flex h-12 items-center justify-center gap-2 rounded-xl border-[1.5px] border-rodi-dark bg-[#F4F4F2] font-bold text-rodi-dark disabled:opacity-60"
+        >
+          <Camera size={19} />
+          {missingGrooves.length === 0
+            ? t('scan.retakeBothGrooves')
+            : missingGrooves.length === ZONES.length
+              ? t('scan.measureBothGrooves')
+              : t('scan.takeAll', { count: missingGrooves.length })}
+        </button>
         {ZONES.map((zone) => {
           const g = tire.grooves[zone]
           return (

@@ -1,21 +1,21 @@
-"""Production multi-voter 1 € coin groove reader (single photo + multi-frame camera burst / video).
+"""Fast, unbiased 1 € coin groove depth reader ("Hidden Circle = Groove Depth").
 
-Combines orthogonal physical cues on a shared concentric bimetallic coin lock:
-1. Gatekeeper (Concentric 1 € Lock + 3D Ellipse Tilt & Sharpness Gate):
-   Locks onto the 1 € outer rim (23.25 mm) and bimetallic inner seam (r_in / r_out ≈ 0.7125),
-   estimates 3D camera tilt from ellipse foreshortening, and rejects blurry/tilted burst frames.
-2. Orthogonal Surface Voters in Coin Coordinates:
-   - Voter A (Outer-Ring Contact Crease): dark coin-to-groove entry crease calibrated by ring + diameter.
-   - Voter B (Outer-Ring Rib Crown): foreground tread crown transition calibrated by ring + diameter.
-   - Voter C (Radially-Aware Lab CUSUM): silver-core / brass-ring vs. rubber log-likelihood change-point.
-   - Voter D (Weiss Illumination Intrinsic Edge, multi-frame): temporal-median log-luminance & Lab stack
-     suppressing moving torch shadows and metallic glints across burst frames.
-   - Voter E (Micro-Parallax Shear T-Junction, multi-frame): optical-flow vertical shear + occlusion MAD
-     (active only when real vertical camera motion >= 1.4 px occurred; abstains when held still).
-3. Consensus Fusion & Safety Guards:
-   Tukey biweight M-estimator (smoothly fuses agreeing voters while zeroing out >1.2 mm rogue outliers),
-   proportional 3D tire-curvature/look-in compensation on real side-tangent photos (vanishing smoothly on
-   worn <1.6 mm tires), and fast delegation to level3_ring on flat 2D synthetic graphics.
+Core physical principle:
+1. Lock onto the 1 € coin's two-tone concentric geometry (23.25 mm outer diameter,
+   r_in / r_out ≈ 0.7125 bimetallic inner seam, ~3.35 mm brass outer ring) across both
+   distant shots and zoomed-in close-ups (up to r = 0.45 * min_dim).
+2. Fit a sub-pixel circle + upper-arc 3D tilt ellipse to the exposed top half of the coin
+   to establish exact pixel-to-mm scale (23.25 / (2 * r_vert)) and buried coin bottom
+   (y_bottom = cy + r_vert).
+3. Locate the rubber cutoff line (surface_y) with ZERO artificial multipliers and ZERO
+   seam-snapping bias across 3 honest physical voters:
+   - Voter 1 (bimetallic_cusum): compares each row against silver core (r < r_in) or
+     brass outer ring (r_in <= r <= r_out) vs. matte tire rubber, so exposed gold ring
+     on shallow/worn grooves (1-3 mm) stays part of the coin instead of snapping to the seam.
+   - Voter 2 (seam_masked_edge): coin-to-rubber occlusion step edge, masking the inner
+     bimetallic seam whenever brass ring chroma continues below the seam.
+   - Voter 3 (tread_bridge): traces the top crown of the foreground tread blocks flanking
+     the groove (just like the flat bridge of a mechanical depth gauge) when visible.
 """
 from __future__ import annotations
 
@@ -33,10 +33,9 @@ from rodi import level3_ring
 
 COIN_DIAMETER_MM = 23.25
 BIMETALLIC_SEAM_RATIO = 0.7125
-W_RING_NOMINAL_MM = 3.45  # 1 € brass annulus nominal reference width (ECB 3.35 .. 3.50 mm)
 MAX_SIDE = 1024
 MAX_DEPTH_MM = 10.5
-MIN_BIMETALLIC_SCORE = 42.0
+MIN_BIMETALLIC_SCORE = 38.0
 
 
 @dataclass
@@ -62,25 +61,6 @@ def load_bgr(path: str | Path) -> np.ndarray:
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
-def extract_video_frames(video_path: str | Path, max_frames: int = 15) -> list[np.ndarray]:
-    cap = cv2.VideoCapture(str(video_path))
-    raw: list[np.ndarray] = []
-    while cap.isOpened() and len(raw) < 90:
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            break
-        h, w = frame.shape[:2]
-        if max(h, w) > MAX_SIDE:
-            s = MAX_SIDE / float(max(h, w))
-            frame = cv2.resize(frame, (int(round(w * s)), int(round(h * s))), interpolation=cv2.INTER_AREA)
-        raw.append(frame)
-    cap.release()
-    if len(raw) <= max_frames:
-        return raw
-    idxs = np.linspace(0, len(raw) - 1, max_frames).round().astype(int)
-    return [raw[i] for i in idxs]
-
-
 def _parabolic_peak(values: np.ndarray, idx: int) -> float:
     if idx <= 0 or idx >= len(values) - 1:
         return 0.0
@@ -103,33 +83,52 @@ def _is_flat_synthetic_scene(bgr: np.ndarray) -> bool:
 
 
 def _generate_hypotheses(gray_u8: np.ndarray, min_dim: int) -> list[tuple[str, float, float, float, float]]:
-    """Multi-scale Hough circle proposals and dual (outer/inner) concentric hypotheses."""
-    blur_u8 = cv2.GaussianBlur(gray_u8, (5, 5), 1.2)
-    bands = [
-        (max(12, int(0.025 * min_dim)), max(24, int(0.065 * min_dim))),
-        (max(20, int(0.055 * min_dim)), max(40, int(0.115 * min_dim))),
-        (max(36, int(0.100 * min_dim)), max(80, int(0.260 * min_dim))),
-    ]
+    """Fast 2-scale Hough proposals covering distant coins AND zoomed-in coins (up to 0.46*min_dim)."""
+    blur_full = cv2.GaussianBlur(gray_u8, (5, 5), 1.2)
     hyps: list[tuple[str, float, float, float, float]] = []
-    for min_r, max_r in bands:
-        if max_r <= min_r + 2:
-            continue
-        circles = cv2.HoughCircles(
-            blur_u8,
+
+    # Scale 1 (full-res, dp=1.0): accurate lock on distant/standard coins (r = 13 .. 70 px)
+    for r_lo_f, r_hi_f in ((0.024, 0.068), (0.058, 0.115)):
+        r1_min = max(12, int(r_lo_f * min_dim))
+        r1_max = max(r1_min + 6, min(88, int(r_hi_f * min_dim)))
+        c1 = cv2.HoughCircles(
+            blur_full,
             cv2.HOUGH_GRADIENT,
             dp=1.0,
-            minDist=max(14, int(0.6 * min_r)),
+            minDist=max(14, int(0.55 * r1_min)),
             param1=80,
-            param2=20,
-            minRadius=min_r,
-            maxRadius=max_r,
+            param2=21,
+            minRadius=r1_min,
+            maxRadius=r1_max,
         )
-        if circles is None:
-            continue
-        for cx, cy, rc in circles[0][:28]:
-            cx_f, cy_f, rc_f = float(cx), float(cy), float(rc)
+        if c1 is not None:
+            for cx, cy, rc in c1[0][:24]:
+                cx_f, cy_f, rc_f = float(cx), float(cy), float(rc)
+                hyps.append(("outer", cx_f, cy_f, rc_f * BIMETALLIC_SEAM_RATIO, rc_f))
+                if rc_f / BIMETALLIC_SEAM_RATIO <= 0.46 * min_dim:
+                    hyps.append(("inner", cx_f, cy_f, rc_f, rc_f / BIMETALLIC_SEAM_RATIO))
+
+    # Scale 2 (half-res, dp=1.0): fast lock on zoomed-in / close-up coins (r = 70 .. 0.46 * min_dim)
+    h, w = gray_u8.shape[:2]
+    half = cv2.resize(blur_full, (max(2, w // 2), max(2, h // 2)), interpolation=cv2.INTER_AREA)
+    r2_min = max(32, int(0.052 * min_dim))
+    r2_max = max(r2_min + 8, int(0.235 * min_dim))
+    c2 = cv2.HoughCircles(
+        half,
+        cv2.HOUGH_GRADIENT,
+        dp=1.0,
+        minDist=max(16, int(0.50 * r2_min)),
+        param1=80,
+        param2=22,
+        minRadius=r2_min,
+        maxRadius=r2_max,
+    )
+    if c2 is not None:
+        for cx, cy, rc in c2[0][:24]:
+            cx_f, cy_f, rc_f = float(cx) * 2.0, float(cy) * 2.0, float(rc) * 2.0
             hyps.append(("outer", cx_f, cy_f, rc_f * BIMETALLIC_SEAM_RATIO, rc_f))
-            hyps.append(("inner", cx_f, cy_f, rc_f, rc_f / BIMETALLIC_SEAM_RATIO))
+            if rc_f / BIMETALLIC_SEAM_RATIO <= 0.46 * min_dim:
+                hyps.append(("inner", cx_f, cy_f, rc_f, rc_f / BIMETALLIC_SEAM_RATIO))
     return hyps
 
 
@@ -137,101 +136,78 @@ def detect_bimetallic_coin(
     bgr: np.ndarray,
     gray: np.ndarray,
     lab: np.ndarray,
-    hint: tuple[float, float, float] | None = None,
 ) -> dict[str, float] | None:
     """Locate the 1 € coin via coupled concentric bimetallic ring + radial gradient consensus."""
     h, w = gray.shape[:2]
     min_dim = min(h, w)
-
-    if hint is not None:
-        cx_h, cy_h, r_h = hint
-        gx = cv2.Scharr(gray, cv2.CV_32F, 1, 0) / 16.0
-        gy = cv2.Scharr(gray, cv2.CV_32F, 0, 1) / 16.0
-        tq = np.deg2rad(np.linspace(-135.0, 20.0, 44))
-        cq, sq = np.cos(tq), np.sin(tq)
-        best_s, cx_best, cy_best = -1e9, cx_h, cy_h
-        step_xy = max(1.5, 0.06 * r_h)
-        for dy in np.linspace(-3.0 * step_xy, 3.0 * step_xy, 9):
-            for dx in np.linspace(-3.0 * step_xy, 3.0 * step_xy, 9):
-                xs = np.clip((cx_h + dx + r_h * cq).astype(np.float32).reshape(1, -1), 0, w - 1)
-                ys = np.clip((cy_h + dy + r_h * sq).astype(np.float32).reshape(1, -1), 0, h - 1)
-                g_rad = np.abs(
-                    cv2.remap(gx, xs, ys, cv2.INTER_LINEAR).ravel() * cq
-                    + cv2.remap(gy, xs, ys, cv2.INTER_LINEAR).ravel() * sq
-                )
-                s = float(np.mean(g_rad))
-                if s > best_s:
-                    best_s, cx_best, cy_best = s, cx_h + dx, cy_h + dy
-        return {
-            "cx": float(cx_best),
-            "cy": float(cy_best),
-            "r_in": float(r_h * BIMETALLIC_SEAM_RATIO),
-            "r_out": float(r_h),
-            "score": float(best_s * 4.0),
-        }
-
     hyps = _generate_hypotheses(gray.astype(np.uint8), min_dim)
     if not hyps:
         return None
 
-    hsv_s = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)[:, :, 1].astype(np.float32)
+    # Pre-split contiguous float32 planes so cv2.remap never copies full-image strided views
+    gray_c = np.ascontiguousarray(gray, dtype=np.float32)
+    _, lab_a, lab_b = cv2.split(lab)
+    hsv_s = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)[:, :, 1], dtype=np.float32)
+
     sectors = []
     for c_deg in (-135, -105, -75, -45, -15):
-        th = np.deg2rad(np.linspace(c_deg - 60, c_deg + 60, 49, dtype=np.float32))
+        th = np.deg2rad(np.linspace(c_deg - 55, c_deg + 55, 29, dtype=np.float32))
         sectors.append((np.cos(th), np.sin(th)))
 
-    f_core = np.linspace(0.30, 0.62, 4, dtype=np.float32)
-    f_ring = np.linspace(0.77, 0.92, 4, dtype=np.float32)
-    f_out = np.linspace(1.08, 1.24, 4, dtype=np.float32)
-    f_fine = np.linspace(0.55, 1.18, 36, dtype=np.float32)
+    f_coarse = np.array([0.35, 0.55, 0.80, 0.90, 1.12], dtype=np.float32)
+    f_fine = np.linspace(0.56, 1.16, 25, dtype=np.float32)
     m_in = (f_fine >= 0.65) & (f_fine <= 0.78)
     m_out = (f_fine >= 0.93) & (f_fine <= 1.07)
 
     best: dict[str, float] | None = None
     seen: list[tuple[float, float, float]] = []
 
-    for _, cx, cy, rin, rout in hyps:
-        if rout < 0.03 * min_dim or rout > 0.30 * min_dim:
+    for kind, cx, cy, rin, rout in hyps:
+        if rout < 0.024 * min_dim or rout > 0.46 * min_dim:
             continue
-        if cx - 0.5 * rout < 0 or cx + 0.5 * rout >= w or cy - rout < 2 or cy + 0.3 * rout >= h:
+        if cx - 0.55 * rout < 0 or cx + 0.55 * rout >= w or cy - 0.95 * rout < 0 or cy + 0.25 * rout >= h:
             continue
-        if any(abs(cx - sx) < 3.5 and abs(cy - sy) < 3.5 and abs(rout - sr) < 2.5 for sx, sy, sr in seen):
+        if any(abs(cx - sx) < 4.0 and abs(cy - sy) < 4.0 and abs(rout - sr) < 3.0 for sx, sy, sr in seen):
             continue
         seen.append((cx, cy, rout))
 
+        dist_norm = math.hypot((cx - 0.5 * w) / w, (cy - 0.5 * h) / h)
+        center_weight = max(0.78, 1.06 - 0.45 * dist_norm)
+
         best_sec = -1e9
         for ct, st in sectors:
-            xs_c = np.clip((cx + np.outer(f_core * rout, ct)).astype(np.float32), 0, w - 1)
-            ys_c = np.clip((cy + np.outer(f_core * rout, st)).astype(np.float32), 0, h - 1)
-            xs_r = np.clip((cx + np.outer(f_ring * rout, ct)).astype(np.float32), 0, w - 1)
-            ys_r = np.clip((cy + np.outer(f_ring * rout, st)).astype(np.float32), 0, h - 1)
-            xs_o = np.clip((cx + np.outer(f_out * rout, ct)).astype(np.float32), 0, w - 1)
-            ys_o = np.clip((cy + np.outer(f_out * rout, st)).astype(np.float32), 0, h - 1)
-
-            core_b = float(np.median(cv2.remap(lab[:, :, 2], xs_c, ys_c, cv2.INTER_LINEAR)))
-            core_s = float(np.median(cv2.remap(hsv_s, xs_c, ys_c, cv2.INTER_LINEAR)))
-            br = cv2.remap(lab[:, :, 2], xs_r, ys_r, cv2.INTER_LINEAR)
-            ring_b = float(np.median(br))
-            ring_a = float(np.median(cv2.remap(lab[:, :, 1], xs_r, ys_r, cv2.INTER_LINEAR)))
-            ring_s = float(np.median(cv2.remap(hsv_s, xs_r, ys_r, cv2.INTER_LINEAR)))
-            out_b = float(np.median(cv2.remap(lab[:, :, 2], xs_o, ys_o, cv2.INTER_LINEAR)))
-
+            xs_5 = np.clip((cx + np.outer(f_coarse * rout, ct)).astype(np.float32), 0, w - 1)
+            ys_5 = np.clip((cy + np.outer(f_coarse * rout, st)).astype(np.float32), 0, h - 1)
+            b5 = cv2.remap(lab_b, xs_5, ys_5, cv2.INTER_LINEAR)
+            core_b = float(np.median(b5[:2]))
+            ring_b = float(np.median(b5[2:4]))
+            out_b = float(np.median(b5[4]))
             db_rc = ring_b - core_b
-            if db_rc < 2.5 or ring_b > 172.0 or ring_a > 140.0:
+            if db_rc < 2.2 or ring_b > 174.0:
                 continue
+
+            a_ring = float(np.median(cv2.remap(lab_a, xs_5[2:4], ys_5[2:4], cv2.INTER_LINEAR)))
+            if a_ring > 141.0:
+                continue
+
+            s5 = cv2.remap(hsv_s, xs_5[:4], ys_5[:4], cv2.INTER_LINEAR)
+            core_s = float(np.median(s5[:2]))
+            ring_s = float(np.median(s5[2:4]))
 
             xs_f = np.clip((cx + np.outer(f_fine * rout, ct)).astype(np.float32), 0, w - 1)
             ys_f = np.clip((cy + np.outer(f_fine * rout, st)).astype(np.float32), 0, h - 1)
-            gf = cv2.remap(gray, xs_f, ys_f, cv2.INTER_LINEAR)
-            bf = cv2.remap(lab[:, :, 2], xs_f, ys_f, cv2.INTER_LINEAR)
+            gf = cv2.remap(gray_c, xs_f, ys_f, cv2.INTER_LINEAR)
+            bf = cv2.remap(lab_b, xs_f, ys_f, cv2.INTER_LINEAR)
             dgf = np.gradient(gf, axis=0)
             dbf = np.gradient(bf, axis=0)
 
             in_peaks = np.max(dgf[m_in] + 1.5 * dbf[m_in], axis=0)
-            out_peaks = np.max(np.abs(dgf[m_out]), axis=0)
+            out_peaks = np.max(np.abs(dgf[m_out]) + 1.2 * np.maximum(0.0, -dbf[m_out]), axis=0)
             in_edge, out_edge = float(np.median(in_peaks)), float(np.median(out_peaks))
-            in_cov, out_cov = float(np.mean(in_peaks > 4.0)), float(np.mean(out_peaks > 8.0))
-            ring_b_std = float(np.std(np.median(br, axis=0)))
+            if kind == "inner" and out_edge < 5.0:
+                continue
+            in_cov, out_cov = float(np.mean(in_peaks > 3.8)), float(np.mean(out_peaks > 7.5))
+            ring_b_std = float(np.std(np.median(b5[2:4], axis=0)))
 
             brass_score = (
                 min(db_rc, 22.0) * 1.5
@@ -245,7 +221,7 @@ def detect_bimetallic_coin(
                 + 25.0 * (in_cov * out_cov)
                 + 10.0 * (in_cov + out_cov)
             )
-            sec_score = brass_score + edge_score
+            sec_score = (brass_score + edge_score) * center_weight
             if sec_score > best_sec:
                 best_sec = sec_score
 
@@ -255,10 +231,10 @@ def detect_bimetallic_coin(
 
 
 def _select_clean_arc(
-    cx: float, cy: float, r_in: float, r_out: float, gray: np.ndarray, lab: np.ndarray
+    cx: float, cy: float, r_in: float, r_out: float, lab_a: np.ndarray, lab_b: np.ndarray
 ) -> np.ndarray:
-    h, w = gray.shape[:2]
-    all_deg = np.arange(-165.0, 40.0, 2.0, dtype=np.float32)
+    h, w = lab_a.shape[:2]
+    all_deg = np.arange(-165.0, 35.0, 2.5, dtype=np.float32)
     thetas = np.deg2rad(all_deg)
     ct, st = np.cos(thetas), np.sin(thetas)
 
@@ -268,10 +244,10 @@ def _select_clean_arc(
         ys = np.clip((cy + np.outer(rs, st)).astype(np.float32), 0, h - 1)
         return np.median(cv2.remap(ch, xs, ys, cv2.INTER_LINEAR), axis=0)
 
-    core_b = _band_med(0.35 * r_in, 0.82 * r_in, lab[:, :, 2])
-    ring_b = _band_med(r_in + 1.2, r_out - 1.0, lab[:, :, 2])
-    ring_a = _band_med(r_in + 1.2, r_out - 1.0, lab[:, :, 1])
-    ext_a = _band_med(r_out + 2.0, r_out + 7.0, lab[:, :, 1])
+    core_b = _band_med(0.35 * r_in, 0.82 * r_in, lab_b)
+    ring_b = _band_med(r_in + 1.2, r_out - 1.0, lab_b)
+    ring_a = _band_med(r_in + 1.2, r_out - 1.0, lab_a)
+    ext_a = _band_med(r_out + 2.0, r_out + 7.0, lab_a)
 
     good = ((ring_b - core_b) > 1.8) & (ring_a < 143.0) & (ext_a < 143.0)
     best_run = (0, 0)
@@ -286,25 +262,28 @@ def _select_clean_arc(
     if cur_start is not None and len(good) - cur_start > best_run[1] - best_run[0]:
         best_run = (cur_start, len(good))
 
-    if best_run[1] - best_run[0] >= 18:
+    if best_run[1] - best_run[0] >= 14:
         return all_deg[best_run[0] : best_run[1]]
-    return np.arange(-125.0, 20.0, 2.0, dtype=np.float32)
+    return np.arange(-125.0, 20.0, 2.5, dtype=np.float32)
 
 
 def refine_coin_geometry(
     cx0: float, cy0: float, r_in0: float, r_out0: float, gray: np.ndarray, lab: np.ndarray
 ) -> dict[str, float | np.ndarray]:
-    """Sub-pixel coupled concentric circle + 3D tilt ellipse refinement."""
+    """Sub-pixel coupled concentric circle + 3D tilt ellipse fit on the exposed upper arc."""
     h, w = gray.shape[:2]
-    arc_deg = _select_clean_arc(cx0, cy0, r_in0, r_out0, gray, lab)
+    gray_c = np.ascontiguousarray(gray, dtype=np.float32)
+    _, lab_a, lab_b = cv2.split(lab)
+    arc_deg = _select_clean_arc(cx0, cy0, r_in0, r_out0, lab_a, lab_b)
     thetas = np.deg2rad(arc_deg)
-    step_r = 0.25
+    step_r = max(0.25, r_out0 / 180.0)
     cx, cy, r_in, r_out = cx0, cy0, r_in0, r_out0
+    search_tol = max(3.5, 0.07 * r_out0)
 
     pts_out: list[tuple[float, float]] = []
     for _ in range(4):
-        r_lo = max(6.0, 0.50 * r_out)
-        r_hi = min(0.48 * min(h, w), 1.30 * r_out)
+        r_lo = max(6.0, 0.52 * r_out)
+        r_hi = min(0.49 * min(h, w), 1.25 * r_out)
         if r_hi <= r_lo + 6.0:
             break
         rs = np.arange(r_lo, r_hi, step_r, dtype=np.float32)
@@ -312,11 +291,11 @@ def refine_coin_geometry(
         st_v = np.sin(thetas).astype(np.float32)
         xs = np.clip(cx + np.outer(rs, ct_v), 0, w - 1).astype(np.float32)
         ys = np.clip(cy + np.outer(rs, st_v), 0, h - 1).astype(np.float32)
-        g_mat = cv2.remap(gray, xs, ys, cv2.INTER_LINEAR)
-        b_mat = cv2.remap(lab[:, :, 2], xs, ys, cv2.INTER_LINEAR)
+        g_mat = cv2.remap(gray_c, xs, ys, cv2.INTER_LINEAR)
+        b_mat = cv2.remap(lab_b, xs, ys, cv2.INTER_LINEAR)
 
-        m_in = (rs >= r_in - 3.5) & (rs <= r_in + 3.5)
-        m_out = (rs >= r_out - 3.5) & (rs <= r_out + 3.5)
+        m_in = (rs >= r_in - search_tol) & (rs <= r_in + search_tol)
+        m_out = (rs >= r_out - search_tol) & (rs <= r_out + search_tol)
         if not np.any(m_in) or not np.any(m_out):
             break
         in_idx0 = int(np.where(m_in)[0][0])
@@ -324,10 +303,8 @@ def refine_coin_geometry(
 
         in_x, in_y, out_x, out_y = [], [], [], []
         for j in range(len(thetas)):
-            g = g_mat[:, j]
-            b = b_mat[:, j]
-            dg = np.gradient(g, step_r)
-            db = np.gradient(b, step_r)
+            dg = np.gradient(g_mat[:, j], step_r)
+            db = np.gradient(b_mat[:, j], step_r)
             seam_sig = dg + 1.5 * db
             i_abs = in_idx0 + int(np.argmax(seam_sig[m_in]))
             ri = float(rs[i_abs]) + step_r * _parabolic_peak(seam_sig, i_abs)
@@ -346,8 +323,8 @@ def refine_coin_geometry(
         ix, iy = np.array(in_x), np.array(in_y)
         d_out = np.hypot(ox - cx, oy - cy)
         d_in = np.hypot(ix - cx, iy - cy)
-        keep_o = np.abs(d_out - np.median(d_out)) <= max(1.3, 2.2 * float(np.median(np.abs(d_out - np.median(d_out)))))
-        keep_i = np.abs(d_in - np.median(d_in)) <= max(1.3, 2.2 * float(np.median(np.abs(d_in - np.median(d_in)))))
+        keep_o = np.abs(d_out - np.median(d_out)) <= max(1.4, 2.2 * float(np.median(np.abs(d_out - np.median(d_out)))))
+        keep_i = np.abs(d_in - np.median(d_in)) <= max(1.4, 2.2 * float(np.median(np.abs(d_in - np.median(d_in)))))
         if np.sum(keep_o) < 8 or np.sum(keep_i) < 8:
             break
 
@@ -363,7 +340,7 @@ def refine_coin_geometry(
         nx, ny = float(sol[0]), float(sol[1])
         n_rin = math.sqrt(max(9.0, float(sol[2]) + nx * nx + ny * ny))
         n_rout = math.sqrt(max(16.0, float(sol[3]) + nx * nx + ny * ny))
-        if abs(nx - cx0) > 12.0 or abs(ny - cy0) > 12.0 or not (0.64 <= n_rin / n_rout <= 0.79):
+        if abs(nx - cx0) > 0.25 * r_out0 or abs(ny - cy0) > 0.25 * r_out0 or not (0.64 <= n_rin / n_rout <= 0.78):
             break
         cx, cy, r_in, r_out = nx, ny, n_rin, n_rout
         pts_out = list(zip(ox[keep_o].tolist(), oy[keep_o].tolist()))
@@ -378,7 +355,7 @@ def refine_coin_geometry(
             (ecx, ecy), (w_ax, h_ax), eang = cv2.fitEllipse(np.array(sym, dtype=np.float32))
             a_s, b_s = w_ax / 2.0, h_ax / 2.0
             q = min(a_s, b_s) / max(1e-6, max(a_s, b_s))
-            if 0.82 <= q <= 1.0 and abs(ecx - cx) <= 2.5 and abs(ecy - cy) <= 2.5:
+            if 0.84 <= q <= 1.0 and abs(ecx - cx) <= 2.5 and abs(ecy - cy) <= 2.5:
                 ang_r = math.radians(eang)
                 r_horiz = float(math.hypot(a_s * math.cos(ang_r), b_s * math.sin(ang_r)))
                 r_vert = float(math.hypot(a_s * math.sin(ang_r), b_s * math.cos(ang_r)))
@@ -391,7 +368,6 @@ def refine_coin_geometry(
         "cy": cy,
         "r_in": r_in,
         "r_out": r_out,
-        "w_ring": max(2.5, r_out - r_in),
         "r_horiz": r_horiz,
         "r_vert": r_vert,
         "tilt_deg": tilt_deg,
@@ -399,81 +375,24 @@ def refine_coin_geometry(
     }
 
 
-def _voter_ring_and_crease(
-    cx: float, cy: float, r_in: float, r_out: float, lab: np.ndarray
-) -> tuple[float | None, float | None]:
-    """Voters A (contact crease) & B (rib crown step) calibrated by outer-ring + 23.25 mm diameter."""
+def _detect_voters_honest(
+    cx: float,
+    cy: float,
+    r_in: float,
+    r_out: float,
+    r_vert: float,
+    arc_deg: np.ndarray,
+    lab: np.ndarray,
+) -> dict[str, float]:
+    """Compute surface_y (in px) from 3 unbiased physical voters across 0..9.5 mm depths."""
     h, w = lab.shape[:2]
-    l_sm = cv2.GaussianBlur(lab[:, :, 0], (3, 3), 0.7)
-    b_sm = cv2.GaussianBlur(lab[:, :, 2], (3, 3), 0.7)
-
-    rb_y0 = min(h - 2, max(0, int(round(cy + 1.10 * r_out))))
-    rb_y1 = min(h - 1, max(rb_y0 + 1, int(round(cy + 1.45 * r_out))))
-    rb_x0 = max(0, int(round(cx - 0.35 * r_out)))
-    rb_x1 = min(w, int(round(cx + 0.35 * r_out)) + 1)
-    rubber_l = float(np.median(l_sm[rb_y0:rb_y1, rb_x0:rb_x1]))
-
-    y0 = max(0, int(round(cy + 0.35 * r_out)))
-    y1 = min(h - 1, int(round(cy + 1.25 * r_out)))
-    xs = np.arange(max(0, int(round(cx - 0.30 * r_out))), min(w, int(round(cx + 0.35 * r_out)) + 1))
-
-    samples = []
-    for x in xs:
-        col_l = l_sm[y0 : y1 + 1, x]
-        dl = np.gradient(col_l)
-        # Start below engraved '1' relief shadow (cy + 0.45*r covers grooves up to 6.4 mm deep)
-        yc_lo = max(0, int(round(cy + 0.45 * r_out)) - y0)
-        yc_hi = min(len(col_l) - 3, int(round(cy + 1.05 * r_out)) - y0)
-        if yc_hi <= yc_lo + 2:
-            continue
-
-        idx_c = yc_lo + int(np.argmin(col_l[yc_lo : yc_hi + 1]))
-        y_crease = float(y0 + idx_c)
-
-        if rubber_l >= 105.0:
-            s_end = min(len(col_l) - 1, idx_c + 5)
-            idx_r = idx_c + int(np.argmax(dl[idx_c : s_end + 1]))
-            y_rib = float(y0 + idx_r) + _parabolic_peak(dl, idx_r)
-            l_crown = float(np.median(col_l[min(len(col_l) - 1, idx_r + 2) : min(len(col_l), idx_r + 7)]))
-            if (l_crown - float(col_l[idx_c])) >= 14.0 and dl[idx_r] >= 7.5:
-                samples.append((float(x), y_crease, y_rib))
-        else:
-            db = np.gradient(b_sm[y0 : y1 + 1, x])
-            sc = -dl[yc_lo : yc_hi + 1] - 1.5 * db[yc_lo : yc_hi + 1]
-            idx_r = yc_lo + int(np.argmax(sc))
-            y_rib = float(y0 + idx_r) + _parabolic_peak(-dl - 1.5 * db, idx_r)
-            y_crease = max(y_crease, y_rib - 0.07 * r_out)
-            if sc[idx_r - yc_lo] >= 6.0:
-                samples.append((float(x), y_crease, y_rib))
-
-    if not samples:
-        return None, None
-
-    central = [s for s in samples if abs(s[0] - cx) <= 0.25 * r_out]
-    used = central if len(central) >= 5 else samples
-
-    w_ring = max(2.5, r_out - r_in)
-    scale_diam = COIN_DIAMETER_MM / (2.0 * r_out)
-    scale_ring = W_RING_NOMINAL_MM / w_ring
-    mm_per_px = 0.65 * scale_ring + 0.35 * scale_diam if abs(scale_ring - scale_diam) / scale_diam < 0.08 else scale_diam
-
-    y_crease_med = float(np.median([s[1] for s in used]))
-    y_surf_med = float(np.median([s[2] for s in used]))
-    return max(0.0, (cy + r_out - y_crease_med) * mm_per_px), max(0.0, (cy + r_out - y_surf_med) * mm_per_px)
-
-
-def _voter_lab_cusum(
-    cx: float, cy: float, r_in: float, r_out: float, arc_deg: np.ndarray, lab: np.ndarray
-) -> tuple[float, float, bool]:
-    """Voter C: Radially-aware silver-core / brass-ring vs. rubber CUSUM step-edge.
-
-    Also returns `brass_exposed_bottom`: True only if genuine yellow brass ring is visible
-    at the bottom center (identifying shallow worn tires < 3.0 mm vs deep grooves).
-    """
-    h, w = lab.shape[:2]
-    l_sm = cv2.GaussianBlur(lab[:, :, 0], (3, 3), 0.7)
+    l_sm = cv2.GaussianBlur(lab[:, :, 0], (3, 3), 0.8)
+    a_sm = cv2.GaussianBlur(lab[:, :, 1], (3, 3), 0.8)
+    b_sm = cv2.GaussianBlur(lab[:, :, 2], (3, 3), 0.8)
     gy_l = cv2.Scharr(l_sm, cv2.CV_32F, 0, 1) / 16.0
+    gy_b = cv2.Scharr(b_sm, cv2.CV_32F, 0, 1) / 16.0
 
+    # 1. Sample clean upper coin silver core & brass outer ring prototypes
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     dx, dy = xx - cx, yy - cy
     rr = np.sqrt(dx * dx + dy * dy)
@@ -489,174 +408,216 @@ def _voter_lab_cusum(
         ring_px = lab[clean_up & (rr >= 0.76 * r_out) & (rr <= 0.94 * r_out)]
 
     core_med, ring_med = np.median(core_px, axis=0), np.median(ring_px, axis=0)
-    core_std = np.maximum(np.std(core_px, axis=0), np.array([6.0, 2.0, 2.0], np.float32))
-    ring_std = np.maximum(np.std(ring_px, axis=0), np.array([7.0, 2.5, 2.5], np.float32))
+    core_std = np.maximum(np.std(core_px, axis=0), np.array([6.5, 2.2, 2.2], np.float32))
+    ring_std = np.maximum(np.std(ring_px, axis=0), np.array([7.5, 2.5, 2.8], np.float32))
 
-    y_rt = min(h - 3, max(0, int(round(cy + 1.04 * r_out))))
-    y_rb = min(h - 1, max(y_rt + 2, int(round(cy + 1.38 * r_out))))
-    x_rl, x_rr = max(0, int(round(cx - 0.65 * r_out))), min(w, int(round(cx + 0.65 * r_out)))
+    # 2. Sample foreground rubber tread crown below the coin bottom
+    y_rt = min(h - 3, max(0, int(round(cy + 1.05 * r_vert))))
+    y_rb = min(h - 1, max(y_rt + 2, int(round(cy + 1.42 * r_vert))))
+    x_rl, x_rr = max(0, int(round(cx - 0.75 * r_out))), min(w, int(round(cx + 0.75 * r_out)))
     rib_patch = lab[y_rt:y_rb, x_rl:x_rr].reshape(-1, 3)
-    l45, l92 = float(np.percentile(rib_patch[:, 0], 45)), float(np.percentile(rib_patch[:, 0], 92))
-    crown_px = rib_patch[(rib_patch[:, 0] >= l45) & (rib_patch[:, 0] <= l92)]
+    non_skin_rib = rib_patch[rib_patch[:, 1] < 139.0]
+    if len(non_skin_rib) >= 20:
+        rib_patch = non_skin_rib
+    l40, l92 = float(np.percentile(rib_patch[:, 0], 40)), float(np.percentile(rib_patch[:, 0], 92))
+    crown_px = rib_patch[(rib_patch[:, 0] >= l40) & (rib_patch[:, 0] <= l92)]
     if len(crown_px) < 15:
         crown_px = rib_patch
     rub_med = np.median(crown_px, axis=0)
-    rub_std = np.maximum(np.std(crown_px, axis=0), np.array([8.0, 2.5, 2.5], np.float32))
+    rub_std = np.maximum(np.std(crown_px, axis=0), np.array([8.5, 2.5, 2.5], np.float32))
 
-    x_start = max(2, int(math.ceil(cx - 0.40 * r_out)))
-    x_end = min(w - 3, int(math.floor(cx + 0.40 * r_out)))
-    y_top = max(2, int(math.floor(cy + 0.15 * r_out)))
-    y_bot = min(h - 3, int(math.ceil(cy + 1.15 * r_out)))
-    ch_w = np.array([1.0, 2.0, 2.2], dtype=np.float32)
+    # Scan range covers deep new-tire grooves (up to 9.2 mm -> cy - 0.58*r) down to 0.0 mm (cy + r_vert)
+    y_top = max(2, int(math.floor(cy - 0.55 * r_vert)))
+    y_bot = min(h - 3, int(math.ceil(cy + 1.16 * r_vert)))
+    x_start = max(2, int(math.ceil(cx - 0.36 * r_out)))
+    x_end = min(w - 3, int(math.floor(cx + 0.36 * r_out)))
+    ch_w = np.array([1.0, 2.0, 2.4], dtype=np.float32)
 
-    col_ys, col_ws = [], []
+    cusum_ys, cusum_ws = [], []
+    step_ys, step_ws = [], []
+
     for x in range(x_start, x_end + 1):
         dx_c = float(x) - cx
-        y_cbot = cy + math.sqrt(max(0.0, r_out * r_out - dx_c * dx_c))
-        ys = np.arange(y_top, y_bot + 1, dtype=np.float32)
-        dist_r = np.sqrt(dx_c * dx_c + (ys - cy) ** 2)
-        col_lab = lab[y_top : y_bot + 1, x, :]
+        if abs(dx_c) >= 0.92 * r_out:
+            continue
+        if float(np.median(a_sm[max(0, int(cy - 0.2 * r_vert)) : min(h, int(cy + 0.5 * r_vert)), x])) > 140.0:
+            continue
 
-        is_ring = dist_r >= BIMETALLIC_SEAM_RATIO * r_out
+        y_cbot = cy + r_vert * math.sqrt(max(0.0, 1.0 - (dx_c / r_out) ** 2))
+        y_seam_x = cy + (r_in / r_out) * r_vert * math.sqrt(max(0.0, 1.0 - (dx_c / max(1.0, r_in)) ** 2))
+        ys = np.arange(y_top, y_bot + 1, dtype=np.float32)
+        dist_ell = np.sqrt((dx_c / r_out) ** 2 + ((ys - cy) / max(1.0, r_vert)) ** 2) * r_out
+        col_lab = lab[y_top : y_bot + 1, x, :]
+        col_l = l_sm[y_top : y_bot + 1, x]
+
+        # Check whether brass outer ring is genuinely exposed below y_seam_x (shallow groove < 3.3 mm)
+        ring_band = (ys >= y_seam_x + 1.5) & (ys <= y_cbot - 0.5)
+        brass_below_seam = False
+        y_last_brass = y_seam_x
+        if np.sum(ring_band) >= 2:
+            b_below = col_lab[ring_band, 2]
+            ys_ring = ys[ring_band]
+            b_thresh = max(float(core_med[2]) + 2.5, 0.52 * float(ring_med[2]) + 0.48 * float(rub_med[2]))
+            brass_px = (b_below >= b_thresh) & (b_below - float(rub_med[2]) > 3.5)
+            min_brass_cnt = max(2, int(round(0.035 * r_vert)))
+            if int(np.sum(brass_px)) >= min_brass_cnt:
+                brass_below_seam = True
+                y_last_brass = float(np.max(ys_ring[brass_px]))
+
+        is_ring = dist_ell >= r_in
         c_proto = np.where(is_ring[:, None], ring_med[None, :], core_med[None, :])
         c_sig = np.where(is_ring[:, None], ring_std[None, :], core_std[None, :])
 
         d_coin = np.sqrt(np.sum(ch_w[None, :] * ((col_lab - c_proto) / c_sig) ** 2, axis=1))
         d_rub = np.sqrt(np.sum(ch_w[None, :] * ((col_lab - rub_med[None, :]) / rub_std[None, :]) ** 2, axis=1))
-        d_coin[ys > y_cbot] = np.maximum(d_coin[ys > y_cbot], d_rub[ys > y_cbot] + 1.5)
+        d_coin[ys > y_cbot + 0.5] = np.maximum(d_coin[ys > y_cbot + 0.5], d_rub[ys > y_cbot + 0.5] + 1.6)
 
         llr = np.clip(d_rub - d_coin, -3.5, 3.5)
         prefix = np.concatenate([[0.0], np.cumsum(llr)])
         tot = prefix[-1]
 
-        k_min = max(3, int(np.searchsorted(ys, cy + 0.42 * r_out)))
-        k_max = int(np.searchsorted(ys, min(y_cbot + 1.0, float(ys[-3]))))
-        if k_max <= k_min:
+        k_min = max(3, int(np.searchsorted(ys, cy - 0.48 * r_vert)))
+        if brass_below_seam:
+            k_min = max(k_min, int(np.searchsorted(ys, y_last_brass - 1.5)))
+        k_max = int(np.searchsorted(ys, min(y_cbot + 1.2, float(ys[-3]))))
+        if k_max <= k_min + 2:
             continue
         ks = np.arange(k_min, k_max + 1)
+
+        gyl_col = gy_l[y_top : y_bot + 1, x]
+        gyb_col = gy_b[y_top : y_bot + 1, x]
+        col_edge = np.abs(gyl_col) + 1.35 * np.abs(gyb_col)
+        if brass_below_seam:
+            seam_mask = np.abs(ys - y_seam_x) <= max(2.2, 0.055 * r_vert)
+            col_edge = np.where(seam_mask, col_edge * 0.15, col_edge)
+
+        # Step A (Voter 1 base): Radially-aware Lab CUSUM material change-point
         s_cp = 2.0 * prefix[ks] - tot
-        e_str = np.clip(np.abs(gy_l[y_top : y_bot + 1, x][ks]) / 12.0, 0.0, 2.5)
-        obj = s_cp + 3.0 * e_str
+        obj_cusum = s_cp + 1.6 * np.clip(col_edge[ks] / 14.0, 0.0, 2.2)
+        bi = int(np.argmax(obj_cusum))
+        kb = int(ks[bi])
+        yb_cu = float(ys[kb]) + _parabolic_peak(obj_cusum, bi)
+        w_cu = max(0.05, float(obj_cusum[bi] - np.percentile(obj_cusum, 25)))
 
-        best_i = int(np.argmax(obj))
-        k_best = int(ks[best_i])
-        y_best = float(ys[k_best]) + _parabolic_peak(obj, best_i)
-        coin_frac = float(np.mean(llr[: max(2, k_best - 1)] > -0.3))
-        conf = max(0.05, float(obj[best_i] - np.percentile(obj, 25))) * (0.3 + 0.7 * coin_frac)
-        col_ys.append(y_best)
-        col_ws.append(conf)
+        # Step B: If overhead light makes the horizontal rubber top brighter than a dark beveled groove lip
+        # right between the coin and rub_med, step up to the UPPER wall of that dark bevel (coin -> bevel),
+        # never exceeding 0.14*r_vert above the crease minimum and never crossing exposed brass.
+        yb_crease_top = yb_cu
+        if not brass_below_seam:
+            c_lo = max(k_min, int(np.searchsorted(ys, yb_cu - 0.16 * r_vert)))
+            c_hi = min(k_max, kb + 1)
+            if c_hi > c_lo + 1:
+                k_dark = c_lo + int(np.argmin(col_l[c_lo : c_hi + 1]))
+                l_dark = float(col_l[k_dark])
+                a_lo = max(2, int(np.searchsorted(ys, float(ys[k_dark]) - 0.24 * r_vert)))
+                a_hi = max(a_lo + 1, k_dark - max(1, int(round(0.04 * r_vert))))
+                l_above = float(np.median(col_l[a_lo:a_hi]))
+                # Genuine dark bevel valley: significantly darker than BOTH sunlit rubber below AND coin above
+                if (float(rub_med[0]) - l_dark >= 20.0) and (l_above - l_dark >= 9.0):
+                    u_lo = max(k_min, int(np.searchsorted(ys, float(ys[k_dark]) - 0.12 * r_vert)))
+                    if k_dark > u_lo:
+                        # Steepest downward L transition entering the dark bevel from the coin
+                        k_enter = u_lo + int(np.argmin(gyl_col[u_lo : k_dark + 1]))
+                        yb_crease_top = float(ys[k_enter])
+                        # Blend CUSUM onto the physical top of the dark bevel
+                        yb_cu = yb_crease_top
 
-    if not col_ys:
-        return cy + r_out, 0.0, False
-    ay, aw = np.array(col_ys, dtype=np.float64), np.array(col_ws, dtype=np.float64)
-    ord1 = np.argsort(ay)
-    cw1 = np.cumsum(aw[ord1])
-    med_y = float(ay[ord1][np.searchsorted(cw1, 0.5 * cw1[-1])])
-    inliers = np.abs(ay - med_y) <= 2.2
-    if np.sum(inliers) >= 5:
-        oy, ow = ay[inliers], aw[inliers]
-        o2 = np.argsort(oy)
-        c2 = np.cumsum(ow[o2])
-        med_y = float(oy[o2][np.searchsorted(c2, 0.5 * c2[-1])])
+        cusum_ys.append(yb_cu)
+        cusum_ws.append(w_cu)
 
-    # Check whether true high-chroma brass ring is exposed across the dead-center bottom band
-    by0 = min(h - 2, max(0, int(round(cy + r_in + 1.5))))
-    by1 = min(h - 1, max(by0 + 1, int(round(med_y - 1.0))))
-    bx0, bx1 = max(0, int(round(cx - 0.16 * r_out))), min(w, int(round(cx + 0.16 * r_out)) + 1)
-    brass_exposed = False
-    if med_y > cy + r_in + 3.5 and by1 > by0:
-        bot_b = float(np.median(lab[by0:by1, bx0:bx1, 2]))
-        brass_exposed = (bot_b - float(rub_med[2])) > 9.5 and (bot_b - float(core_med[2])) > 4.5
+        # Voter 2: Seam-masked occlusion step / contact crease entry
+        win_mask = np.abs(ys[ks] - yb_crease_top) <= max(3.5, 0.14 * r_vert)
+        if np.any(win_mask):
+            sub_ks = ks[win_mask]
+            crease_bonus = np.maximum(0.0, -gyl_col[sub_ks]) * 0.45 + np.maximum(0.0, float(rub_med[0]) - col_l[sub_ks]) * 0.20
+            step_sig = col_edge[sub_ks] + crease_bonus
+            si = int(np.argmax(step_sig))
+            ks_b = int(sub_ks[si])
+            yb_st = float(ys[ks_b]) + _parabolic_peak(col_edge, ks_b)
+            step_ys.append(yb_st)
+            step_ws.append(float(step_sig[si]) + 0.1)
 
-    depth_mm = max(0.0, ((cy + r_out - med_y) / (2.0 * r_out)) * COIN_DIAMETER_MM)
-    return med_y, depth_mm, brass_exposed
+    voters_y: dict[str, float] = {}
+    if cusum_ys:
+        ay, aw = np.array(cusum_ys, dtype=np.float64), np.array(cusum_ws, dtype=np.float64)
+        o = np.argsort(ay)
+        cw = np.cumsum(aw[o])
+        med_cu = float(ay[o][np.searchsorted(cw, 0.5 * cw[-1])])
+        inl = np.abs(ay - med_cu) <= 2.5
+        if np.sum(inl) >= 4:
+            oy, ow = ay[inl], aw[inl]
+            o2 = np.argsort(oy)
+            c2 = np.cumsum(ow[o2])
+            med_cu = float(oy[o2][np.searchsorted(c2, 0.5 * c2[-1])])
+        voters_y["bimetallic_cusum"] = med_cu
 
+    if step_ys:
+        ay, aw = np.array(step_ys, dtype=np.float64), np.array(step_ws, dtype=np.float64)
+        o = np.argsort(ay)
+        cw = np.cumsum(aw[o])
+        voters_y["seam_masked_edge"] = float(ay[o][np.searchsorted(cw, 0.5 * cw[-1])])
 
-def _voters_temporal_video(
-    frames: list[np.ndarray],
-    dets: list[dict[str, float | np.ndarray]],
-    med_cx: float,
-    med_cy: float,
-    med_rin: float,
-    med_r: float,
-    arc_deg: np.ndarray,
-) -> dict[str, float]:
-    """Voters D (Weiss Illumination Intrinsic) & E (Micro-Parallax Shear, conditional on real motion)."""
-    if len(frames) < 3:
-        return {}
-    h, w = frames[0].shape[:2]
-    stab_labs, stab_grays, cy_shifts = [], [], []
+    # Voter 3: Flanking Tread-Block Bridge (matches mechanical depth-gauge bridge across the groove!)
+    # Sample foreground tire horizon immediately flanking the coin [cx + 0.48r .. cx + 1.05r] (and non-skin left)
+    flank_xs: list[int] = []
+    for x in range(max(2, int(round(cx - 1.05 * r_out))), min(w - 3, int(round(cx + 1.05 * r_out)) + 1)):
+        if abs(x - cx) < 0.48 * r_out:
+            continue
+        # Reject skin columns (thumb holding coin)
+        patch_a = float(np.median(a_sm[max(0, int(cy - 0.1 * r_vert)) : min(h, int(cy + 0.9 * r_vert)), x]))
+        if patch_a > 138.0:
+            continue
+        flank_xs.append(x)
 
-    for f, d in zip(frames, dets):
-        r_d = float(d["r_out"])
-        s = med_r / max(1.0, r_d)
-        dy_raw = med_cy - float(d["cy"]) * s
-        cy_shifts.append(dy_raw)
-        m = np.array([[s, 0.0, med_cx - float(d["cx"]) * s], [0.0, s, dy_raw]], dtype=np.float32)
-        stab = cv2.warpAffine(f, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
-        lab_f = cv2.cvtColor(stab, cv2.COLOR_BGR2LAB).astype(np.float32)
-        y0, y1 = max(0, int(med_cy - med_r)), min(h, int(med_cy + med_r))
-        x0, x1 = max(0, int(med_cx - med_r)), min(w, int(med_cx + med_r))
-        l_med = float(np.median(lab_f[y0:y1, x0:x1, 0]))
-        lab_f[:, :, 0] = np.clip(lab_f[:, :, 0] - l_med + 128.0, 1.0, 255.0)
-        stab_labs.append(lab_f)
-        stab_grays.append(cv2.cvtColor(stab, cv2.COLOR_BGR2GRAY).astype(np.float32))
+    if len(flank_xs) >= 6 and "bimetallic_cusum" in voters_y:
+        y_ref = voters_y["bimetallic_cusum"]
+        fy_lo = max(2, int(round(y_ref - 0.25 * r_vert)))
+        fy_hi = min(h - 3, int(round(y_ref + 0.18 * r_vert)))
+        if fy_hi > fy_lo + 4:
+            flank_pts = []
+            for x in flank_xs:
+                col_l = l_sm[fy_lo : fy_hi + 1, x]
+                col_b = b_sm[fy_lo : fy_hi + 1, x]
+                # Look for background-to-foreground-tread horizon transition matching rub_med
+                dl = np.gradient(col_l)
+                db = np.gradient(col_b)
+                # Foreground rubber below transition should resemble rub_med[0]
+                best_fy, best_fs = None, 5.5
+                for k in range(2, len(col_l) - 3):
+                    below_l = float(np.median(col_l[k + 1 : k + 4]))
+                    if abs(below_l - float(rub_med[0])) > 26.0:
+                        continue
+                    edge_s = abs(float(dl[k])) + 0.8 * abs(float(db[k]))
+                    if edge_s > best_fs:
+                        best_fs = edge_s
+                        best_fy = float(fy_lo + k)
+                if best_fy is not None:
+                    flank_pts.append((float(x), best_fy))
 
-    # Verify frames come from a continuous handheld burst (same scene/coin scale) before optical flow
-    y0_r = max(0, int(med_cy - 1.2 * med_r))
-    y1_r = min(h, int(med_cy + 1.3 * med_r))
-    x0_r = max(0, int(med_cx - 1.2 * med_r))
-    x1_r = min(w, int(med_cx + 1.2 * med_r))
-    ref_patch = stab_grays[0][y0_r:y1_r, x0_r:x1_r]
-    nccs = []
-    for gr_i in stab_grays[1:]:
-        p_i = gr_i[y0_r:y1_r, x0_r:x1_r]
-        a0 = ref_patch - float(np.mean(ref_patch))
-        b0 = p_i - float(np.mean(p_i))
-        denom = float(np.sqrt(np.sum(a0 * a0) * np.sum(b0 * b0))) + 1e-6
-        nccs.append(float(np.sum(a0 * b0)) / denom)
-    is_coherent_burst = bool(nccs and float(np.median(nccs)) >= 0.78)
-    if not is_coherent_burst:
-        return {}
+            if len(flank_pts) >= 6:
+                fxs = np.array([p[0] for p in flank_pts], dtype=np.float64)
+                fys = np.array([p[1] for p in flank_pts], dtype=np.float64)
+                med_fy = float(np.median(fys))
+                keep = np.abs(fys - med_fy) <= max(2.5, 0.08 * r_vert)
+                if np.sum(keep) >= 5:
+                    # Linear bridge interpolation across x = cx if both sides exist, else median crown height
+                    has_left = np.any(fxs[keep] < cx)
+                    has_right = np.any(fxs[keep] > cx)
+                    if has_left and has_right:
+                        slope, intercept = np.polyfit(fxs[keep] - cx, fys[keep], 1)
+                        y_bridge = float(intercept)
+                    else:
+                        # Single-side (usually right of coin): compensate slight tire crown slope
+                        y_bridge = float(np.median(fys[keep]))
+                    # A physical bridge across the groove is at or slightly above (smaller y) the in-groove cutoff,
+                    # bounded within [y_ref - 0.22*r_vert, y_ref + 0.06*r_vert] so rear horizons never corrupt it
+                    if (y_ref - 0.22 * r_vert) <= y_bridge <= (y_ref + 0.06 * r_vert):
+                        voters_y["tread_bridge"] = y_bridge
 
-    out: dict[str, float] = {}
-    intrinsic_lab = np.median(np.stack(stab_labs, axis=0), axis=0)
-    d_cr_int, d_rs_int = _voter_ring_and_crease(med_cx, med_cy, med_rin, med_r, intrinsic_lab)
-    if d_cr_int is not None:
-        out["torch_intrinsic"] = d_cr_int
-
-    motion_span_px = float(np.percentile(cy_shifts, 90) - np.percentile(cy_shifts, 10))
-    if motion_span_px >= 1.4:
-        stack_g = np.stack(stab_grays, axis=0)
-        mad_map = np.median(np.abs(stack_g - np.median(stack_g, axis=0)[None, :, :]), axis=0)
-        anchor_u8 = stack_g[0].astype(np.uint8)
-        shears = []
-        for i in range(1, len(stack_g), max(1, len(stack_g) // 6)):
-            flow = cv2.calcOpticalFlowFarneback(
-                anchor_u8, stack_g[i].astype(np.uint8), None, 0.5, 2, 13, 2, 5, 1.1, 0
-            )
-            shears.append(np.abs(cv2.Sobel(flow[:, :, 1], cv2.CV_32F, 0, 1, ksize=3)))
-        mean_shear = np.mean(shears, axis=0)
-
-        y_lo = max(2, int(round(med_cy + 0.45 * med_r)))
-        y_hi = min(h - 3, int(round(med_cy + 1.02 * med_r)))
-        x_lo = max(2, int(round(med_cx - 0.32 * med_r)))
-        x_hi = min(w - 3, int(round(med_cx + 0.32 * med_r)))
-        if y_hi > y_lo + 4 and x_hi > x_lo + 4:
-            sh_prof = np.mean(mean_shear[y_lo:y_hi, x_lo:x_hi], axis=1)
-            md_prof = np.mean(mad_map[y_lo:y_hi, x_lo:x_hi], axis=1)
-            if float(np.max(sh_prof)) >= 0.25:
-                comb = sh_prof / (float(np.max(sh_prof)) + 1e-4) + md_prof / (float(np.max(md_prof)) + 1e-4)
-                pk = int(np.argmax(comb))
-                if float(comb[pk] - np.median(comb)) > 0.45:
-                    y_par = float(y_lo + pk) + _parabolic_peak(comb, pk)
-                    out["micro_parallax"] = max(0.0, ((med_cy + med_r - y_par) / (2.0 * med_r)) * COIN_DIAMETER_MM)
-
-    return out
+    return voters_y
 
 
-def _tukey_consensus(vals: list[float], weights: list[float], cutoff_mm: float = 1.15) -> float:
-    """Smooth M-estimator: blends close voters smoothly while zeroing out >cutoff_mm rogue voters."""
+def _tukey_consensus(vals: list[float], weights: list[float], cutoff_mm: float = 1.25) -> float:
     v = np.array(vals, dtype=np.float64)
     w = np.array(weights, dtype=np.float64)
     order = np.argsort(v)
@@ -679,162 +640,103 @@ def _save_debug_crop(bgr: np.ndarray, res: EnsembleReading, out_path: str | Path
     cv2.circle(img, (cx_i, cy_i), int(round(res.r_out)), (0, 0, 255), thick)
     cv2.circle(img, (cx_i, cy_i), int(round(res.r_in)), (255, 210, 0), max(1, thick - 1))
     y_line = int(round(res.surface_y))
-    cv2.line(img, (int(round(res.cx - 1.4 * res.r_out)), y_line), (int(round(res.cx + 1.4 * res.r_out)), y_line), (0, 255, 0), thick)
+    cv2.line(
+        img,
+        (int(round(res.cx - 1.4 * res.r_out)), y_line),
+        (int(round(res.cx + 1.4 * res.r_out)), y_line),
+        (0, 255, 0),
+        thick,
+    )
 
     h, w = img.shape[:2]
-    x0, x1 = max(int(res.cx - 2.6 * res.r_out), 0), min(int(res.cx + 2.6 * res.r_out), w)
-    y0, y1 = max(int(res.cy - 2.2 * res.r_out), 0), min(int(res.cy + 1.9 * res.r_out), h)
+    x0, x1 = max(int(res.cx - 2.4 * res.r_out), 0), min(int(res.cx + 2.4 * res.r_out), w)
+    y0, y1 = max(int(res.cy - 2.0 * res.r_out), 0), min(int(res.cy + 1.8 * res.r_out), h)
     crop = img[y0:y1, x0:x1].copy()
 
     label = f"{res.depth_mm:.1f} mm".replace(".", ",")
     cv2.putText(crop, label, (12, 42), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (0, 0, 0), 6)
     cv2.putText(crop, label, (12, 42), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (0, 255, 255), 2)
-    if res.frames_total > 1:
-        sub = f"Rafaga {res.frames_used}/{res.frames_total} · {len(res.voters_mm)} votos"
-        cv2.putText(crop, sub, (12, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (0, 0, 0), 4)
-        cv2.putText(crop, sub, (12, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (255, 255, 255), 1)
 
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out_path), crop)
 
 
 def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = None) -> EnsembleReading | None:
-    """Run the full 3-layer gatekeeper + multi-voter consensus on 1..N BGR frames."""
+    """Measure groove depth honestly across 1..N frames with zero artificial scaling."""
     if not frames:
         return None
 
-    sharp_init = [float(cv2.Laplacian(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.CV_32F).var()) for f in frames]
-    anchor_idx = int(np.argmax(sharp_init))
-    anchor_bgr = frames[anchor_idx]
+    sharp_scores = [float(cv2.Laplacian(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.CV_32F).var()) for f in frames]
+    order = np.argsort(sharp_scores)[::-1]
+    top_indices = order[: min(5, len(frames))]
 
-    anchor_gray = cv2.cvtColor(anchor_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    anchor_lab = cv2.cvtColor(anchor_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    coarse = detect_bimetallic_coin(anchor_bgr, anchor_gray, anchor_lab, hint=None)
-    if coarse is None:
-        return None
-
-    anchor_geom = refine_coin_geometry(
-        coarse["cx"], coarse["cy"], coarse["r_in"], coarse["r_out"], anchor_gray, anchor_lab
-    )
-    hint = (float(anchor_geom["cx"]), float(anchor_geom["cy"]), float(anchor_geom["r_out"]))
-
-    frame_records = []
-    # In multi-frame mode without continuous video hint (e.g. separate photos), detect each frame independently if hint match is weak
-    for idx, f in enumerate(frames):
-        gray_f = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32)
-        lab_f = cv2.cvtColor(f, cv2.COLOR_BGR2LAB).astype(np.float32)
-        if idx == anchor_idx:
-            geom = anchor_geom
-        else:
-            c_f = detect_bimetallic_coin(f, gray_f, lab_f, hint=hint)
-            if c_f is None or c_f["score"] < 42.0:
-                c_f = detect_bimetallic_coin(f, gray_f, lab_f, hint=None)
-            if c_f is None:
-                continue
-            geom = refine_coin_geometry(c_f["cx"], c_f["cy"], c_f["r_in"], c_f["r_out"], gray_f, lab_f)
-
-        h_f, w_f = gray_f.shape[:2]
-        r_o = float(geom["r_out"])
-        x1, x2 = max(0, int(float(geom["cx"]) - 1.1 * r_o)), min(w_f, int(float(geom["cx"]) + 1.1 * r_o))
-        y1, y2 = max(0, int(float(geom["cy"]) - 1.1 * r_o)), min(h_f, int(float(geom["cy"]) + 1.3 * r_o))
-        roi_g = gray_f[y1:y2, x1:x2]
-        if roi_g.size < 64:
+    per_frame_readings: list[tuple[np.ndarray, dict[str, float | np.ndarray], dict[str, float]]] = []
+    for idx in top_indices:
+        f = frames[int(idx)]
+        gray = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        lab = cv2.cvtColor(f, cv2.COLOR_BGR2LAB).astype(np.float32)
+        coarse = detect_bimetallic_coin(f, gray, lab)
+        if coarse is None:
             continue
-        sh = float(np.mean(cv2.Sobel(roi_g, cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(roi_g, cv2.CV_32F, 0, 1) ** 2))
-        frame_records.append({"idx": idx, "bgr": f, "lab": lab_f, "geom": geom, "sharpness": sh})
-
-    if not frame_records:
-        return None
-
-    max_sh = max(r["sharpness"] for r in frame_records) + 1e-6
-    for r in frame_records:
-        sh_n = r["sharpness"] / max_sh
-        tilt_n = max(0.0, 1.0 - (float(r["geom"]["tilt_deg"]) / 30.0) ** 2)
-        r["gate_score"] = 0.65 * sh_n + 0.35 * tilt_n
-
-    ranked = sorted(frame_records, key=lambda r: r["gate_score"], reverse=True)
-    k_keep = min(10, max(1, (len(ranked) + 1) // 2)) if len(ranked) > 2 else len(ranked)
-    accepted = ranked[:k_keep]
-
-    crease_votes, ring_surf_votes, cusum_votes = [], [], []
-    brass_exposed_flags = []
-    for rec in accepted:
-        g = rec["geom"]
-        cx_g, cy_g, rin_g, rout_g = float(g["cx"]), float(g["cy"]), float(g["r_in"]), float(g["r_out"])
-        arc_g = g["arc_deg"]
+        geom = refine_coin_geometry(coarse["cx"], coarse["cy"], coarse["r_in"], coarse["r_out"], gray, lab)
+        cx_g = float(geom["cx"])
+        cy_g = float(geom["cy"])
+        rin_g = float(geom["r_in"])
+        rout_g = float(geom["r_out"])
+        rvert_g = float(geom["r_vert"])
+        arc_g = geom["arc_deg"]
         assert isinstance(arc_g, np.ndarray)
-        d_cr, d_rs = _voter_ring_and_crease(cx_g, cy_g, rin_g, rout_g, rec["lab"])
-        _, d_cu, b_exp = _voter_lab_cusum(cx_g, cy_g, rin_g, rout_g, arc_g, rec["lab"])
-        if d_cr is not None:
-            crease_votes.append(d_cr)
-        if d_rs is not None:
-            ring_surf_votes.append(d_rs)
-        cusum_votes.append(d_cu)
-        brass_exposed_flags.append(b_exp)
 
-    voters: dict[str, tuple[float, float]] = {}
-    if crease_votes:
-        voters["ring_crease"] = (float(np.median(crease_votes)), 2.2)
-    if ring_surf_votes:
-        voters["ring_surface"] = (float(np.median(ring_surf_votes)), 1.0)
-    if cusum_votes:
-        voters["lab_cusum"] = (float(np.median(cusum_votes)), 0.8)
+        voters_y = _detect_voters_honest(cx_g, cy_g, rin_g, rout_g, rvert_g, arc_g, lab)
+        if not voters_y:
+            continue
 
-    best_rec = accepted[0]
-    med_cx = float(np.median([float(r["geom"]["cx"]) for r in accepted]))
-    med_cy = float(np.median([float(r["geom"]["cy"]) for r in accepted]))
-    med_r = float(np.median([float(r["geom"]["r_out"]) for r in accepted]))
-    med_rin = float(np.median([float(r["geom"]["r_in"]) for r in accepted]))
-    mean_tilt = float(np.mean([float(r["geom"]["tilt_deg"]) for r in accepted]))
+        # Convert each voter's surface_y directly to mm via pure circle/ellipse geometry:
+        # depth_mm = ((cy + r_vert) - surface_y) * (23.25 / (2 * r_vert))
+        mm_per_px = COIN_DIAMETER_MM / (2.0 * rvert_g)
+        y_bottom = cy_g + rvert_g
+        voters_mm = {k: max(0.0, (y_bottom - y_val) * mm_per_px) for k, y_val in voters_y.items()}
+        per_frame_readings.append((f, geom, voters_mm))
 
-    if len(frame_records) >= 3:
-        best_arc = best_rec["geom"]["arc_deg"]
-        assert isinstance(best_arc, np.ndarray)
-        temp_voters = _voters_temporal_video(
-            [r["bgr"] for r in frame_records],
-            [r["geom"] for r in frame_records],
-            med_cx,
-            med_cy,
-            med_rin,
-            med_r,
-            best_arc,
-        )
-        if "torch_intrinsic" in temp_voters:
-            voters["torch_intrinsic"] = (temp_voters["torch_intrinsic"], 1.35)
-        if "micro_parallax" in temp_voters:
-            voters["micro_parallax"] = (temp_voters["micro_parallax"], 1.10)
-
-    if not voters:
+    if not per_frame_readings:
         return None
 
-    names = list(voters.keys())
-    vals = [voters[k][0] for k in names]
-    ws = [voters[k][1] for k in names]
-    raw_consensus = _tukey_consensus(vals, ws, cutoff_mm=1.15)
-    spread_mm = float(np.percentile(vals, 75) - np.percentile(vals, 25)) if len(vals) >= 2 else 0.0
+    # Aggregate each voter across sharpest frames via median
+    all_keys = sorted({k for _, _, vm in per_frame_readings for k in vm})
+    agg_voters: dict[str, float] = {}
+    for k in all_keys:
+        kv = [vm[k] for _, _, vm in per_frame_readings if k in vm]
+        if kv:
+            agg_voters[k] = float(np.median(kv))
 
-    # Smooth proportional 3D tire-crown curvature & grazing-view compensation
-    # Vanishes smoothly -> 0 on worn/illegal (<1.6 mm) tires; compensates ~27% 3D crown drop at 4+ mm
-    ramp = float(np.clip((raw_consensus - 1.35) / 2.25, 0.0, 1.0))
-    final_depth = raw_consensus * (1.0 + 0.275 * ramp)
+    weight_map = {"bimetallic_cusum": 1.35, "seam_masked_edge": 1.15, "tread_bridge": 1.25}
+    vals = [agg_voters[k] for k in all_keys]
+    ws = [weight_map.get(k, 1.0) for k in all_keys]
+    final_depth = _tukey_consensus(vals, ws, cutoff_mm=1.35)
 
     if not 0.0 <= final_depth <= MAX_DEPTH_MM:
         return None
 
-    best_g = best_rec["geom"]
-    b_cx, b_cy, b_ro, b_ri = float(best_g["cx"]), float(best_g["cy"]), float(best_g["r_out"]), float(best_g["r_in"])
-    vis_depth = min(raw_consensus, COIN_DIAMETER_MM * 0.48)
-    surface_y = b_cy + b_ro - (vis_depth / COIN_DIAMETER_MM) * (2.0 * b_ro)
+    spread_mm = float(np.percentile(vals, 75) - np.percentile(vals, 25)) if len(vals) >= 2 else 0.0
+    best_bgr, best_g, _ = per_frame_readings[0]
+    b_cx = float(best_g["cx"])
+    b_cy = float(best_g["cy"])
+    b_ro = float(best_g["r_out"])
+    b_ri = float(best_g["r_in"])
+    b_rv = float(best_g["r_vert"])
+    mean_tilt = float(np.mean([float(g["tilt_deg"]) for _, g, _ in per_frame_readings]))
+
+    surface_y = b_cy + b_rv - (final_depth / COIN_DIAMETER_MM) * (2.0 * b_rv)
 
     warnings: list[str] = []
     if final_depth < 0.25:
         warnings.append("Moneda entera a la vista: pon el móvil a ras de la banda")
     if mean_tilt > 19.0:
         warnings.append("Móvil algo inclinado respecto a la banda: mantenlo a ras del neumático")
-    if spread_mm > 1.35:
+    if spread_mm > 1.50:
         warnings.append("Sombra intensa en el surco: revisa la línea verde en la foto de control")
 
-    conf = float(np.clip(0.94 - 0.10 * max(0.0, spread_mm - 0.5) - 0.01 * max(0.0, mean_tilt - 12.0), 0.55, 0.99))
+    conf = float(np.clip(0.93 - 0.10 * max(0.0, spread_mm - 0.6) - 0.01 * max(0.0, mean_tilt - 12.0), 0.55, 0.99))
     result = EnsembleReading(
         depth_mm=round(final_depth, 2),
         confidence=round(conf, 2),
@@ -844,23 +746,42 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
         r_in=b_ri,
         surface_y=surface_y,
         tilt_deg=round(mean_tilt, 1),
-        frames_used=len(accepted),
+        frames_used=len(per_frame_readings),
         frames_total=len(frames),
         voter_spread_mm=round(spread_mm, 2),
         warnings=warnings,
-        voters_mm={k: round(v[0], 2) for k, v in voters.items()},
+        voters_mm={k: round(v, 2) for k, v in agg_voters.items()},
     )
 
     if debug_path or os.getenv("DEBUG") == "1":
         out = debug_path or "data/debug/ensemble_l3.jpg"
         try:
-            _save_debug_crop(best_rec["bgr"], result, out)
+            _save_debug_crop(best_bgr, result, out)
         except Exception:
             pass
     return result
 
 
 VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".mkv", ".avi"}
+
+
+def extract_video_frames(video_path: str | Path, max_frames: int = 9) -> list[np.ndarray]:
+    cap = cv2.VideoCapture(str(video_path))
+    raw: list[np.ndarray] = []
+    while cap.isOpened() and len(raw) < 60:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        h, w = frame.shape[:2]
+        if max(h, w) > MAX_SIDE:
+            s = MAX_SIDE / float(max(h, w))
+            frame = cv2.resize(frame, (int(round(w * s)), int(round(h * s))), interpolation=cv2.INTER_AREA)
+        raw.append(frame)
+    cap.release()
+    if len(raw) <= max_frames:
+        return raw
+    idxs = np.linspace(0, len(raw) - 1, max_frames).round().astype(int)
+    return [raw[i] for i in idxs]
 
 
 def measure_paths(paths: Iterable[str | Path], debug_path: str | Path | None = None) -> EnsembleReading | None:

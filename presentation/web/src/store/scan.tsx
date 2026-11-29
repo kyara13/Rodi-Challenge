@@ -9,7 +9,8 @@ import { getSettings } from '../lib/settings'
  */
 
 export const POSITIONS: TirePosition[] = ['FL', 'FR', 'RL', 'RR']
-export const ZONES: Zone[] = ['inner', 'center', 'outer']
+export const ZONES: Zone[] = ['inner', 'outer']
+const ALL_ZONES: Zone[] = ['inner', 'center', 'outer']
 
 export interface TireDraft {
   sidewall: Sidewall | null
@@ -84,8 +85,32 @@ export function tireDepths(t: TireDraft) {
   }
 }
 
-export function tireDone(t: TireDraft) {
+export function sidewallDone(t: TireDraft): boolean {
+  return Boolean(t.sidewall?.width_mm || t.sidewall?.rim_inches || t.sidewall?.brand || t.code.trim())
+}
+
+export function groovesDone(t: TireDraft): boolean {
   return ZONES.every((z) => typeof t.grooves[z]?.depth_mm === 'number')
+}
+
+export function tireDone(t: TireDraft): boolean {
+  return sidewallDone(t) || groovesDone(t)
+}
+
+export function tireSizeLabel(t: TireDraft): string | null {
+  const s = t.sidewall
+  if (s?.width_mm && s?.aspect_ratio && s?.rim_inches) {
+    return `${s.width_mm}/${s.aspect_ratio} R${s.rim_inches}`
+  }
+  if (s?.width_mm) {
+    return `${s.width_mm}/${s.aspect_ratio ?? '?'} R${s.rim_inches ?? '?'}`
+  }
+  if (s?.rim_inches) {
+    return s.brand ? `${s.brand} R${s.rim_inches}` : `R${s.rim_inches}`
+  }
+  if (s?.brand) return s.brand
+  const code = t.code.trim()
+  return code ? code.slice(0, 16) : null
 }
 
 /** Convierte el borrador al contrato del backend (POST /inspections). */
@@ -114,12 +139,13 @@ export function toInspection(d: ScanDraft): Inspection {
     tires: d.kind === 'exit' ? [] : POSITIONS.map((position) => {
       const t = d.tires[position]
       const depth = tireDepths(t)
-      const readings = ZONES.map((z) => t.grooves[z]).filter(Boolean) as GrooveReading[]
-      const methods = new Set(readings.map((r) => r.method))
+      const readings = ALL_ZONES.map((z) => t.grooves[z]).filter(Boolean) as GrooveReading[]
+      const validReadings = readings.filter((r) => typeof r.depth_mm === 'number')
+      const methods = new Set(validReadings.map((r) => r.method))
       return {
         position,
         sidewall: t.sidewall,
-        tread: readings.length
+        tread: validReadings.length
           ? {
               element: 'tire_tread' as const,
               images: readings.map((r) => r.image).filter(Boolean) as string[],

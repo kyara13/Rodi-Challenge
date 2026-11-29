@@ -46,3 +46,44 @@ def test_api_groove_accepts_multi_frame_burst(tmp_path, monkeypatch):
     assert body["debug_image"] is not None
     rel_debug = Path(body["debug_image"]).relative_to("/media")
     assert (tmp_path / rel_debug).exists()
+
+
+def _render_realistic_coin_scene(true_depth_mm: float, r_px: int = 96) -> np.ndarray:
+    h, w = 800, 600
+    img = np.zeros((h, w, 3), dtype=np.uint8)
+    for y in range(h):
+        val = int(np.clip(215 - 0.14 * y, 90, 225))
+        img[y, :] = (val - 8, val, val + 6)
+    cx, cy = 305, 360
+    rin = int(round(r_px * level3_ensemble.BIMETALLIC_SEAM_RATIO))
+    cv2.circle(img, (cx, cy), r_px, (102, 156, 178), -1, cv2.LINE_AA)
+    cv2.circle(img, (cx, cy), r_px, (70, 118, 140), 2, cv2.LINE_AA)
+    cv2.circle(img, (cx, cy), rin, (148, 152, 154), -1, cv2.LINE_AA)
+    cv2.circle(img, (cx, cy), rin, (68, 76, 84), 2, cv2.LINE_AA)
+
+    px_per_mm = (2.0 * r_px) / level3_ensemble.COIN_DIAMETER_MM
+    y_surf = int(round((cy + r_px) - true_depth_mm * px_per_mm))
+    for x in range(w):
+        yt = y_surf + int(round(0.00028 * ((x - cx) ** 2)))
+        if yt < h:
+            img[yt:h, x] = (58, 60, 62)
+            if yt + 2 < h:
+                img[yt : yt + 2, x] = (38, 40, 42)
+    return cv2.GaussianBlur(img, (3, 3), 0.6)
+
+
+@pytest.mark.parametrize("target_mm", [1.2, 2.3, 3.5, 5.2, 7.5])
+def test_measure_frames_tracks_all_depths_without_5mm_bias(target_mm):
+    scene = _render_realistic_coin_scene(target_mm, r_px=96)
+    assert not level3_ensemble._is_flat_synthetic_scene(scene)
+    res = level3_ensemble.measure_frames([scene])
+    assert res is not None
+    assert abs(res.depth_mm - target_mm) <= 0.45
+
+
+def test_measure_frames_supports_zoomed_in_large_coin():
+    scene = _render_realistic_coin_scene(4.4, r_px=175)
+    res = level3_ensemble.measure_frames([scene])
+    assert res is not None
+    assert abs(res.depth_mm - 4.4) <= 0.45
+

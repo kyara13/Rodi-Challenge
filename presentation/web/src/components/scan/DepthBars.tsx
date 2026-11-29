@@ -15,14 +15,20 @@ const SCALE = [
   { from: 4, to: DEPTH_NEW_MM, color: '#2F9E44' },
 ]
 
-/** Profundidad del dibujo en las 3 zonas (nivel 3) con la escala de Rodi debajo. */
+/** Profundidad del dibujo en las 2 zonas activas (o 3 si incluye centro) con la escala de Rodi debajo. */
 export default function DepthBars({ inner, center, outer }: Props) {
   const { t } = useTranslation()
-  const zones = [
-    { key: 'inner', v: inner },
-    { key: 'center', v: center },
-    { key: 'outer', v: outer },
-  ]
+  const zones =
+    center !== null
+      ? [
+          { key: 'inner', v: inner },
+          { key: 'center', v: center },
+          { key: 'outer', v: outer },
+        ]
+      : [
+          { key: 'inner', v: inner },
+          { key: 'outer', v: outer },
+        ]
   const min = minDepth([inner, center, outer])
   const pct = (v: number) => `${Math.min(100, (v / DEPTH_NEW_MM) * 100)}%`
 
@@ -33,7 +39,11 @@ export default function DepthBars({ inner, center, outer }: Props) {
         <LevelChip mm={min} />
       </div>
 
-      <div className="grid h-40 grid-cols-3 items-end gap-3" role="img" aria-label={zones.map((z) => `${t(`tire.${z.key}`)} ${formatMm(z.v)} mm`).join(', ')}>
+      <div
+        className={`grid h-40 ${center !== null ? 'grid-cols-3' : 'grid-cols-2'} items-end gap-3`}
+        role="img"
+        aria-label={zones.map((z) => `${t(`tire.${z.key}`)} ${formatMm(z.v)} mm`).join(', ')}
+      >
         {zones.map((z) => (
           <div key={z.key} className="flex h-full flex-col items-center justify-end gap-1.5">
             <span className="text-xl font-extrabold">{formatMm(z.v)}</span>

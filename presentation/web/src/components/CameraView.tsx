@@ -38,9 +38,9 @@ interface Props {
 }
 
 const MAX_SIDE = 1600 // fotos más ligeras: se envían antes y la cámara no se queda pillada
-const BURST_SIDE = 1024 // fotogramas de ráfaga para consenso de vídeo (ligeros y rápidos)
-const TREAD_BURST_FRAMES = 8
-const TREAD_BURST_INTERVAL_MS = 95
+const JPEG_QUALITY = 0.9
+const MAX_DIGITAL_ZOOM = 5
+const ZOOM_PRESETS = [1, 2, 3, 4] as const
 
 type Check = 'ok' | 'warn' | 'pending'
 
@@ -74,13 +74,18 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   const [light, setLight] = useState<Check>('pending')
   const [sharp, setSharp] = useState<Check>('pending')
   const [flash, setFlash] = useState(false)
-  const [capturingBurst, setCapturingBurst] = useState(false)
-  // Zoom con dos dedos: zoom real de la cámara si el móvil lo ofrece; si no, zoom digital (recorte del centro)
+  const [capturing, setCapturing] = useState(false)
+  const capturingRef = useRef(false)
+  const flashTimerRef = useRef<number | null>(null)
+  // Zoom a una mano o con dos dedos: zoom real de la cámara si el móvil lo ofrece; si no, zoom digital (recorte del centro)
   const [zoom, setZoom] = useState(1)
   const zoomRef = useRef(1)
   const hwZoom = useRef<{ min: number; max: number } | null>(null)
+  const hwAppliedRef = useRef(1)
+  const [hwApplied, setHwApplied] = useState(1)
   const pinch = useRef<{ dist: number; zoom: number } | null>(null)
   const lastDarkBuzz = useRef(0)
+  const maxZoom = MAX_DIGITAL_ZOOM
 
   // Aviso de poca luz: una vibración corta al pasar a oscuro (como mucho cada 6 s)
   useEffect(() => {
@@ -101,7 +106,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } },
           audio: false,
         })
         if (cancelled) {
@@ -131,6 +136,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     start()
     return () => {
       cancelled = true
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
       streamRef.current?.getTracks().forEach((t) => t.stop())
     }
   }, [])
@@ -139,7 +145,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   useEffect(() => {
     const id = window.setInterval(() => {
       const video = videoRef.current
-      if (!video || video.readyState < 2) return
+      if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
       const w = 160
       const h = 120
       if (!sampleCanvas.current) sampleCanvas.current = document.createElement('canvas')
@@ -148,7 +154,10 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       canvas.height = h
       const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) return
-      ctx.drawImage(video, 0, 0, w, h)
+      const dz = hwZoom.current ? zoomRef.current / hwAppliedRef.current : zoomRef.current
+      const sw = video.videoWidth / dz
+      const sh = video.videoHeight / dz
+      ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, w, h)
       const { data } = ctx.getImageData(0, 0, w, h)
 
       const gray = new Float32Array(w * h)
@@ -188,9 +197,13 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     }
   }, [torchOn])
 
-  // 4. Hacer la foto (en modo banda captura una ráfaga corta de ~0,75 s para consenso estático + vídeo)
-  const grabFrame = (video: HTMLVideoElement, maxSide: number, quality: number, name: string): Promise<{ file: File; sharpness: number } | null> =>
+  // 4. Hacer la foto al instante (un solo clic limpio en todos los modos)
+  const grabFrame = (video: HTMLVideoElement, maxSide: number, quality: number, name: string): Promise<File | null> =>
     new Promise((resolve) => {
+      if (!video.videoWidth || !video.videoHeight) {
+        resolve(null)
+        return
+      }
       const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight))
       const canvas = document.createElement('canvas')
       canvas.width = Math.max(2, Math.round(video.videoWidth * scale))
@@ -200,39 +213,16 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         resolve(null)
         return
       }
-      const dz = hwZoom.current ? 1 : zoomRef.current // zoom digital: se guarda solo el centro que se ve
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      const dz = hwZoom.current ? zoomRef.current / hwAppliedRef.current : zoomRef.current // zoom digital: se guarda solo el centro que se ve
       const sw = video.videoWidth / dz
       const sh = video.videoHeight / dz
       ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height)
 
-      // Medir nitidez rápida en el centro (donde está la moneda) para elegir el mejor fotograma ancla
-      const cw = Math.min(120, canvas.width)
-      const ch = Math.min(120, canvas.height)
-      const sx = Math.floor((canvas.width - cw) / 2)
-      const sy = Math.floor((canvas.height - ch) / 2)
-      const patch = ctx.getImageData(sx, sy, cw, ch).data
-      let lap = 0
-      for (let y = 1; y < ch - 1; y++) {
-        for (let x = 1; x < cw - 1; x++) {
-          const p = (y * cw + x) * 4
-          const pL = (y * cw + (x - 1)) * 4
-          const pR = (y * cw + (x + 1)) * 4
-          const pU = ((y - 1) * cw + x) * 4
-          const pD = ((y + 1) * cw + x) * 4
-          const gC = patch[p] + patch[p + 1]
-          const gN = patch[pL] + patch[pL + 1] + patch[pR] + patch[pR + 1] + patch[pU] + patch[pU + 1] + patch[pD] + patch[pD + 1]
-          lap += Math.abs(4 * gC - gN)
-        }
-      }
-      const frameSharp = lap / Math.max(1, (cw - 2) * (ch - 2))
-
       canvas.toBlob(
         (blob) => {
-          if (!blob) {
-            resolve(null)
-            return
-          }
-          resolve({ file: new File([blob], name, { type: 'image/jpeg' }), sharpness: frameSharp })
+          resolve(blob ? new File([blob], name, { type: 'image/jpeg' }) : null)
         },
         'image/jpeg',
         quality,
@@ -241,58 +231,24 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
 
   const capture = async () => {
     const video = videoRef.current
-    if (!video || video.readyState < 2 || capturingBurst) return
+    if (!video || video.readyState < 2 || capturingRef.current) return
+    capturingRef.current = true
+    setCapturing(true)
     vibrate('tap')
-
-    if (curMode !== 'tread') {
-      setFlash(true)
-      window.setTimeout(() => setFlash(false), 150)
-      const snap = await grabFrame(video, MAX_SIDE, 0.88, `${curMode}-${Date.now()}.jpg`)
-      if (snap) deliver(snap.file)
-      return
-    }
-
-    // Modo banda: si hay poca luz y el móvil tiene linterna, encenderla automáticamente durante la ráfaga
-    setCapturingBurst(true)
-    const track = streamRef.current?.getVideoTracks()[0]
-    if (track && torchAvailable && !torchOn && light === 'warn') {
-      try {
-        await track.applyConstraints({ advanced: [{ torch: true } as MediaTrackConstraintSet] })
-        setTorchOn(true)
-      } catch {
-        /* continuar sin linterna */
-      }
-    }
-
-    const captured: { file: File; sharpness: number }[] = []
-    const stamp = Date.now()
-    for (let i = 0; i < TREAD_BURST_FRAMES; i++) {
-      if (i > 0) await new Promise((r) => window.setTimeout(r, TREAD_BURST_INTERVAL_MS))
-      if (!videoRef.current || videoRef.current.readyState < 2) break
-      const snap = await grabFrame(
-        videoRef.current,
-        i === 0 ? MAX_SIDE : BURST_SIDE,
-        0.85,
-        `tread-${stamp}-${i}.jpg`,
-      )
-      if (snap) captured.push(snap)
-    }
-
     setFlash(true)
-    window.setTimeout(() => setFlash(false), 140)
-    setCapturingBurst(false)
+    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
+    flashTimerRef.current = window.setTimeout(() => setFlash(false), 120)
 
-    if (!captured.length) return
-    let bestIdx = 0
-    for (let i = 1; i < captured.length; i++) {
-      if (captured[i].sharpness > captured[bestIdx].sharpness) bestIdx = i
+    try {
+      const file = await grabFrame(video, MAX_SIDE, JPEG_QUALITY, `${curMode}-${Date.now()}.jpg`)
+      if (file) deliver(file)
+    } finally {
+      capturingRef.current = false
+      setCapturing(false)
     }
-    const primary = captured[bestIdx].file
-    const rest = captured.filter((_, idx0) => idx0 !== bestIdx).map((c) => c.file)
-    deliver(primary, rest)
   }
 
-  /** Entrega la foto (y la ráfaga si la hay): en ráfaga pasa sola a la siguiente; al acabar se cierra. */
+  /** Entrega la foto: en pasos múltiples pasa sola a la siguiente; al acabar se cierra. */
   function deliver(file: File, burstFrames?: File[]) {
     if (steps && step) {
       onStepCapture?.(file, step, idx, burstFrames)
@@ -303,25 +259,35 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     }
   }
 
-  const MAX_DIGITAL_ZOOM = 4
   function applyZoom(z: number) {
     const hw = hwZoom.current
     const lo = hw ? Math.max(1, hw.min) : 1
-    const hi = hw ? Math.min(hw.max, 8) : MAX_DIGITAL_ZOOM
-    const next = Math.round(Math.min(hi, Math.max(lo, z)) * 10) / 10
+    const next = Math.round(Math.min(maxZoom, Math.max(lo, z)) * 10) / 10
     if (next === zoomRef.current) return
     zoomRef.current = next
     setZoom(next)
+
     const track = streamRef.current?.getVideoTracks()[0]
     if (hw && track) {
-      track.applyConstraints({ advanced: [{ zoom: next } as MediaTrackConstraintSet] }).catch(() => {
+      const targetHw = Math.min(hw.max, Math.max(hw.min, next))
+      hwAppliedRef.current = targetHw
+      setHwApplied(targetHw)
+      track.applyConstraints({ advanced: [{ zoom: targetHw } as MediaTrackConstraintSet] }).catch(() => {
         hwZoom.current = null // el móvil no lo acepta: pasar a zoom digital
+        hwAppliedRef.current = 1
+        setHwApplied(1)
       })
+    } else {
+      hwAppliedRef.current = 1
+      setHwApplied(1)
     }
   }
 
+  const isInteractiveTouch = (target: EventTarget | null) =>
+    target instanceof Element && Boolean(target.closest('button, input, a, label, [data-zoom-controls]'))
   const touchDist = (t: React.TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
   const onTouchStart = (e: React.TouchEvent) => {
+    if (isInteractiveTouch(e.target)) return
     if (e.touches.length === 2) pinch.current = { dist: touchDist(e.touches), zoom: zoomRef.current }
   }
   const onTouchMove = (e: React.TouchEvent) => {
@@ -342,6 +308,9 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     if (file) deliver(file)
   }
 
+  const digitalZoom = hwZoom.current ? zoom / hwApplied : zoom
+  const isPresetZoom = ZOOM_PRESETS.some((p) => Math.abs(zoom - p) < 0.05)
+
   return (
     <div
       className="fixed inset-0 z-50 touch-none overflow-hidden bg-black font-sans text-white"
@@ -355,16 +324,8 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         playsInline
         muted
         className="absolute inset-0 h-full w-full object-cover"
-        style={!hwZoom.current && zoom > 1 ? { transform: `scale(${zoom})` } : undefined}
+        style={digitalZoom > 1.01 ? { transform: `scale(${digitalZoom})` } : undefined}
       />
-      {zoom > 1 && (
-        <button
-          onClick={() => applyZoom(1)}
-          className="absolute left-1/2 top-[26%] z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[15px] font-bold"
-        >
-          {zoom.toFixed(1)}×
-        </button>
-      )}
 
       {/* Recuadro guía según el modo */}
       {!error && <Overlay mode={curMode} />}
@@ -436,8 +397,8 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         </div>
       )}
 
-      {/* Comprobaciones en vivo + controles */}
-      <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-5 px-4 pb-[max(28px,env(safe-area-inset-bottom))]">
+      {/* Comprobaciones en vivo + zoom a una mano + controles */}
+      <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-2.5 px-4 pb-[max(22px,env(safe-area-inset-bottom))]">
         {!error && (
           <div role="status" className="flex flex-wrap justify-center gap-2">
             {!(light === 'warn' && !torchOn) && <Pill state={light} ok="Luz correcta" warn="Poca luz" />}
@@ -446,7 +407,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         )}
 
         {!error && light === 'warn' && !torchOn && (
-          <div role="alert" className="flex items-center gap-2 rounded-2xl bg-rodi-yellow px-4 py-3 text-center text-[15px] font-bold text-black">
+          <div role="alert" className="flex items-center gap-2 rounded-2xl bg-rodi-yellow px-4 py-2.5 text-center text-[14px] font-bold text-black">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M8 3h8l-2 6v12h-4V9z" />
             </svg>
@@ -454,8 +415,74 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
           </div>
         )}
 
+        {!error && (
+          <div data-zoom-controls className="flex w-full max-w-[290px] flex-col items-center gap-1.5">
+            <div className="flex items-center gap-1 rounded-full bg-black/65 p-1">
+              {ZOOM_PRESETS.map((preset) => {
+                const active = Math.abs(zoom - preset) < 0.05
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => applyZoom(preset)}
+                    aria-label={`Zoom ${preset}x`}
+                    aria-pressed={active}
+                    className={`h-7 min-w-[42px] rounded-full px-2.5 text-xs font-bold transition-colors ${
+                      active ? 'bg-rodi-yellow text-black' : 'text-white/90 active:bg-white/15'
+                    }`}
+                  >
+                    {preset}×
+                  </button>
+                )
+              })}
+              {!isPresetZoom && (
+                <button
+                  type="button"
+                  onClick={() => applyZoom(1)}
+                  aria-label={`Zoom actual ${zoom.toFixed(1)}x, tocar para volver a 1x`}
+                  className="h-7 min-w-[46px] rounded-full bg-rodi-yellow px-2.5 text-xs font-extrabold tabular-nums text-black"
+                >
+                  {zoom.toFixed(1)}×
+                </button>
+              )}
+            </div>
+
+            <div className="flex w-full items-center gap-2 rounded-full bg-black/65 px-2.5 py-0.5">
+              <button
+                type="button"
+                onClick={() => applyZoom(zoomRef.current - 0.5)}
+                disabled={zoom <= 1}
+                aria-label="Alejar zoom"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-base font-bold text-white/90 active:bg-white/15 disabled:opacity-35"
+              >
+                −
+              </button>
+              <input
+                type="range"
+                min={1}
+                max={maxZoom}
+                step={0.1}
+                value={zoom}
+                onChange={(e) => applyZoom(Number(e.target.value))}
+                aria-label="Nivel de zoom"
+                className="h-7 flex-1 cursor-pointer touch-pan-x accent-rodi-yellow [color-scheme:dark]"
+              />
+              <button
+                type="button"
+                onClick={() => applyZoom(zoomRef.current + 0.5)}
+                disabled={zoom >= maxZoom}
+                aria-label="Acercar zoom"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-base font-bold text-white/90 active:bg-white/15 disabled:opacity-35"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-center gap-9">
           <button
+            type="button"
             onClick={onManual ?? (() => fileInput.current?.click())}
             aria-label={onManual ? 'Introducir el dato a mano' : 'Subir una foto de la galería'}
             className="grid h-14 w-14 place-items-center rounded-full bg-white/15"
@@ -466,15 +493,17 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
           </button>
 
           <button
+            type="button"
             onClick={capture}
-            disabled={Boolean(error) || capturingBurst}
+            disabled={Boolean(error) || capturing}
             aria-label="Hacer la foto"
-            className="grid h-[82px] w-[82px] place-items-center rounded-full border-[5px] border-white disabled:opacity-60"
+            className="group grid h-[82px] w-[82px] place-items-center rounded-full border-[5px] border-white disabled:opacity-60"
           >
-            <span className={`h-[62px] w-[62px] rounded-full bg-rodi-yellow transition-transform ${capturingBurst ? 'scale-90 animate-pulse' : ''}`} />
+            <span className="h-[62px] w-[62px] rounded-full bg-rodi-yellow transition-transform duration-100 group-active:scale-90" />
           </button>
 
           <button
+            type="button"
             onClick={toggleTorch}
             disabled={!torchAvailable}
             aria-label={torchOn ? 'Apagar linterna' : 'Encender linterna'}
@@ -516,7 +545,7 @@ function Overlay({ mode }: { mode: CameraMode }) {
     )
   }
 
-  const size = mode === 'tire' ? 'min(82vw, 60vh)' : 'min(40vw, 30vh)'
+  const size = mode === 'tire' ? 'min(82vw, 60vh)' : 'min(54vw, 40vh)'
   return (
     <div className="pointer-events-none absolute inset-0 grid place-items-center">
       <div

@@ -24,10 +24,18 @@ def status_for(depth_mm: float | None) -> str | None:
 
 
 def wear_pattern(t: TreadDepth | None) -> str | None:
-    """The shape of the wear tells the cause (extra: free with the 3-zone measurement)."""
-    if t is None or None in (t.inner_mm, t.center_mm, t.outer_mm):
+    """The shape of the wear tells the cause (2-zone inner/outer or 3-zone with center)."""
+    if t is None or t.inner_mm is None or t.outer_mm is None:
         return None
     i, c, o = t.inner_mm, t.center_mm, t.outer_mm
+    if c is None:
+        if abs(i - o) > 1.0:
+            return (
+                "Desgaste interior (revisar alineación / caída)"
+                if i < o
+                else "Desgaste exterior (revisar alineación / caída)"
+            )
+        return "Desgaste uniforme"
     if abs(i - o) > 1.0:
         side = "interior" if i < o else "exterior"
         return f"Desgaste en el lado {side}: posible problema de alineación (caída o convergencia)"

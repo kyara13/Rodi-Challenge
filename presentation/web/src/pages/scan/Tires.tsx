@@ -5,9 +5,9 @@ import type { TirePosition } from '../../api/types'
 import CarDiagram, { type WheelInfo } from '../../components/scan/CarDiagram'
 import ScanHeader from '../../components/scan/ScanHeader'
 import { minDepth } from '../../config/thresholds'
-import { POSITIONS, tireDepths, tireDone, useScan } from '../../store/scan'
+import { POSITIONS, tireDepths, tireDone, tireSizeLabel, useScan } from '../../store/scan'
 
-/** Paso 2: elegir rueda. Cada una: foto del flanco + 3 fotos de ranura (interior, centro, exterior). */
+/** Paso 2: elegir rueda. Cada una: foto rápida del flanco + dibujo opcional (interior y exterior). */
 export default function Tires() {
   const { t } = useTranslation()
   const { draft } = useScan()
@@ -16,8 +16,17 @@ export default function Tires() {
 
   const wheels = Object.fromEntries(
     POSITIONS.map((p) => {
-      const d = tireDepths(draft.tires[p])
-      return [p, { min: minDepth([d.inner, d.center, d.outer]), done: tireDone(draft.tires[p]), highlight: p === next }]
+      const tr = draft.tires[p]
+      const d = tireDepths(tr)
+      return [
+        p,
+        {
+          min: minDepth([d.inner, d.center, d.outer]),
+          done: tireDone(tr),
+          highlight: p === next,
+          sizeLabel: tireSizeLabel(tr),
+        },
+      ]
     }),
   ) as Record<TirePosition, WheelInfo>
 

@@ -13,19 +13,22 @@ from rodi.level1 import decode_tyre_text
 from rodi.schemas import TyreSpec
 
 PROMPT = """You are reading the sidewall of a car tyre in a workshop photo.
-Two versions of the same photo are attached: contrast-enhanced first, then the original colours.
-Use both: the enhanced one shows faint lettering, the original avoids enhancement artefacts.
-The text is moulded black-on-black rubber, may be curved, upside down, dirty or partly hidden.
-Transcribe ONLY what is printed, character by character. Do not guess or complete missing characters:
-use null for anything you cannot read.
+Two versions of the same photo are attached: CLAHE contrast-enhanced first, then the original colours.
+Cross-check both: the enhanced image reveals faint embossed lettering, while the original avoids enhancement artefacts.
+Scan the ENTIRE 360° rubber tyre ring carefully — top arc, left and right flanks, and the upside-down bottom arc —
+looking closely near the rim bead and mid-sidewall for small moulded black-on-black characters.
+Transcribe every legible character of visible size, load/speed, DOT, and brand/model markings even when faint, curved,
+or upside down. Never return null for an entire field just because minor surrounding characters are worn or dirty:
+write down all characters you can read (only use null when a marking is completely absent or illegible).
+Do not invent specs that are not visible on the tyre.
 
 Return:
-- size_text: the size marking, e.g. "205/55 R16" (also "225/40ZR18", "P215/65R16", "235/65R16C")
+- size_text: the size marking, e.g. "205/55 R16" (also "225/40ZR18", "P215/65R16", "235/65R16C", "T125/80R17")
 - load_speed_text: the load index + speed symbol, e.g. "91V", "92(Y)", "115/113R"
-- dot_text: the full DOT code exactly as printed, e.g. "DOT EX 4F 2R 3423". The last 4 digits (week+year)
-  are often inside an oval/box; include them.
+- dot_text: the DOT code as printed, e.g. "DOT EX 4F 2R 3423". Always include the 4-digit week+year stamp (often inside a sunken oval/box near the rim) whenever legible, even if middle plant characters are worn.
 - brand, model: tyre brand and model name
-- other_text: other markings (XL, M+S, 3PMSF, RunFlat, Extra Load...), space separated
+- other_text: other markings (XL, M+S, 3PMSF, RunFlat, Extra Load, SSR, RFT...), space separated
+- raw_all_text: all legible text and numbers read around the entire 360° sidewall ring, space separated
 """
 
 
@@ -36,6 +39,7 @@ class SidewallText(BaseModel):
     brand: str | None = None
     model: str | None = None
     other_text: str | None = None
+    raw_all_text: str | None = None
 
 
 def enhance(img: Image.Image) -> Image.Image:
@@ -47,7 +51,7 @@ def enhance(img: Image.Image) -> Image.Image:
 
 
 def join_fields(t: dict) -> str:
-    parts = [t.get(k) for k in ("brand", "model", "size_text", "load_speed_text", "other_text")]
+    parts = [t.get(k) for k in ("brand", "model", "size_text", "raw_all_text", "load_speed_text", "other_text")]
     dot = t.get("dot_text")
     if dot:
         parts.append(dot if dot.upper().lstrip().startswith("DOT") else "DOT " + dot)
@@ -72,8 +76,8 @@ def _vote(specs: list[TyreSpec]) -> TyreSpec:
     specs = sorted(specs, key=lambda sp: sp.confidence, reverse=True)
     best = specs[0].model_copy(deep=True)
     groups = [("width_mm",), ("aspect_ratio",), ("rim_in", "construction"),
-              ("load_index", "load_index_dual", "load_kg"), ("speed_symbol", "max_speed_kmh"),
-              ("dot_week", "dot_year", "age_years"), ("brand",), ("model",)]
+              ("load_index", "load_index_dual", "load_kg", "load_kg_dual"), ("speed_symbol", "max_speed_kmh"),
+              ("dot_week", "dot_year", "age_years", "age_status"), ("brand",), ("model",)]
     for fields in groups:
         values = [tuple(getattr(sp, f) for f in fields) for sp in specs if getattr(sp, fields[0]) is not None]
         if not values:
@@ -90,7 +94,7 @@ def _vote(specs: list[TyreSpec]) -> TyreSpec:
 def read_sidewall(image_path: str, reads: int = 1) -> TyreSpec:
     """Read the sidewall: one call with the enhanced + original photo (two views, one request).
     reads > 1 adds a sharpened grey view and votes per field."""
-    img = vlm.load_image(image_path)
+    img = vlm.load_image(image_path, max_side=2048)
     from PIL import ImageFilter, ImageOps
 
     gray_sharp = ImageOps.autocontrast(img.convert("L")).filter(ImageFilter.UnsharpMask(radius=2, percent=180)).convert("RGB")
@@ -98,13 +102,15 @@ def read_sidewall(image_path: str, reads: int = 1) -> TyreSpec:
     specs, errors = [], []
     for view in views:
         try:
-            specs.append(spec_from_transcription(vlm.ask_images(PROMPT, view, schema=SidewallText)))
+            specs.append(spec_from_transcription(vlm.ask_images(PROMPT, view, schema=SidewallText, max_side=2048)))
         except Exception as e:
             errors.append(str(e))
     if specs and all(sp.width_mm is None for sp in specs):  # maybe the photo is upside down
         flipped = img.rotate(180)
         try:
-            rotated = spec_from_transcription(vlm.ask_images(PROMPT, [enhance(flipped), flipped], schema=SidewallText))
+            rotated = spec_from_transcription(
+                vlm.ask_images(PROMPT, [enhance(flipped), flipped], schema=SidewallText, max_side=2048)
+            )
             if rotated.width_mm is not None:
                 rotated.notes.append("leído con la foto girada 180°")
             specs.append(rotated)
