@@ -39,7 +39,7 @@ interface Props {
 
 const MAX_SIDE = 1600 // fotos más ligeras: se envían antes y la cámara no se queda pillada
 const BURST_SIDE = 1600 // fotogramas de ráfaga: misma resolución que la foto principal (más píxeles por moneda)
-const TREAD_BURST_FRAMES = 8
+const TREAD_BURST_FRAMES = 1 // una sola foto por ranura (como en la versión que funcionaba)
 const TREAD_BURST_INTERVAL_MS = 95
 
 type Check = 'ok' | 'warn' | 'pending'

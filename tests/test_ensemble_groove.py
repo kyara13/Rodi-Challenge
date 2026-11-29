@@ -21,7 +21,7 @@ def test_ensemble_blank_returns_none(tmp_path):
     blank = tmp_path / "blank.jpg"
     cv2.imwrite(str(blank), np.full((480, 360, 3), 50, dtype=np.uint8))
     assert level3_ensemble.measure_photo(blank) is None
-    assert level3.read_groove_sequence([str(blank)]) is None
+    assert level3.read_groove(str(blank)) is None
 
 
 def test_api_groove_accepts_multi_frame_burst(tmp_path, monkeypatch):

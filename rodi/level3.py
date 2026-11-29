@@ -13,10 +13,9 @@ The vision model only fills a zone that neither reader could measure.
 import os
 from pathlib import Path
 
-import cv2
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from rodi import level3_ensemble, level3_ring, vlm
+from rodi import level3_ring, vlm
 from rodi.level3_cv import COIN, COIN_D_MM, draw_debug, find_coin_shape, find_coins, read_image
 from rodi.schemas import TreadDepth
 
@@ -48,7 +47,6 @@ class Reading(BaseModel):
     depth_mm: float
     confidence: float
     method: str  # "ring" or "hough"
-    warnings: list[str] = Field(default_factory=list)
 
 
 def zone_from_name(path: str) -> str | None:
@@ -76,35 +74,17 @@ def assign_zones(image_paths: list[str]) -> list[tuple[str, str]]:
     return sorted(((z, p) for z, p in taken.items()), key=lambda zp: paths.index(zp[1]))
 
 
-def read_groove_sequence(paths: list[str], debug_path: str | None = None, guided: bool = False) -> Reading | None:
-    """Multi-voter consensus reading from 1..N burst frames (or a single photo / video clip).
-    guided=True: photo taken in the app, coin inside the guide circle in the middle of the frame."""
-    if not paths:
-        return None
+def read_groove(path: str, debug_path: str | None = None) -> Reading | None:
+    """Best single-coin reading for one photo: gold-ring reader first, Hough reader as fallback."""
     try:
-        ens = level3_ensemble.measure_paths(paths, debug_path=debug_path, guided=guided)
-    except Exception:
-        ens = None
-    if ens is not None and ens.confidence >= RING_CONFIDENCE_FLOOR:
-        return Reading(
-            depth_mm=float(ens.depth_mm),
-            confidence=float(ens.confidence),
-            method="ring",
-            warnings=list(ens.warnings),
-        )
-    primary = paths[0]
-    try:
-        ring = level3_ring.measure_photo(primary, debug_path=debug_path)
+        ring = level3_ring.measure_photo(path, debug_path=debug_path)
     except Exception:
         ring = None
-    if ring is not None and not _coin_ok(level3_ring.load_bgr(primary), ring.cx, ring.cy, ring.r, guided):
-        ring = None  # round, but not a 1 € coin (no gold ring around a silver centre)
     if ring is not None and ring.confidence >= RING_CONFIDENCE_FLOOR:
         return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
     try:
-        bgr = read_image(primary)
+        bgr = read_image(path)
         coins = find_coin_shape(bgr) or find_coins(bgr)
-        coins = [c for c in coins if _coin_ok(bgr, c.cx, c.cy, c.r, guided)]
     except Exception:
         coins = []
     if coins:
@@ -115,30 +95,9 @@ def read_groove_sequence(paths: list[str], debug_path: str | None = None, guided
             except Exception:
                 pass
         return Reading(depth_mm=best.depth_mm, confidence=best.confidence, method="hough")
-    if ens is not None:
-        return Reading(
-            depth_mm=float(ens.depth_mm),
-            confidence=float(ens.confidence),
-            method="ring",
-            warnings=list(ens.warnings),
-        )
     if ring is not None:
         return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
     return None
-
-
-def _coin_ok(bgr, cx: float, cy: float, r: float, guided: bool = False) -> bool:
-    """Same checks the ensemble uses (1 € colours, inside the guide in the app), for the older readers."""
-    h, w = bgr.shape[:2]
-    if guided and not level3_ensemble.in_guide(float(cx), float(cy), w, h):
-        return False
-    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
-    return level3_ensemble.looks_like_one_euro(lab, float(cx), float(cy), float(r) * 0.7125, float(r), relaxed=guided)
-
-
-def read_groove(path: str, debug_path: str | None = None) -> Reading | None:
-    """Best single-coin reading for one photo: multi-voter 1 € ensemble first, Hough fallback."""
-    return read_groove_sequence([path], debug_path=debug_path)
 
 
 def _multi_coin(path: str):
@@ -220,29 +179,16 @@ def measure_tread(image_paths: list[str], use_vlm: bool = True, debug_dir: str |
                       confidence=round(min(conf, 1.0), 2), notes=notes)
 
 
-def measure_groove_sequence(
-    paths: list[str], debug_path: str | None = None, use_vlm: bool = True, guided: bool = False
-) -> tuple[float | None, str, list[str]]:
-    """Measure one groove from 1..N burst frames. Returns (depth_mm, method, warnings)."""
-    if not paths:
-        return None, "none", []
-    r = read_groove_sequence(paths, debug_path, guided=guided)
-    if r:
-        return _clip(r.depth_mm), "cv", list(r.warnings)
-    if not use_vlm:
-        return None, "none", []
-    try:
-        est = vlm.ask_images(
-            VLM_PROMPT.format(order="photo 1: one groove (report it as center)"), [paths[0]], schema=VLMDepth,
-            strong=True,
-        )
-        v = est.get("center_mm")
-        return ((_clip(v), "vlm", []) if v is not None else (None, "none", []))
-    except Exception:
-        return None, "none", []
-
-
 def measure_groove(path: str, debug_path: str | None = None, use_vlm: bool = True) -> tuple[float | None, str]:
     """One groove photo (one zone) for the app's step-by-step flow. Returns (depth_mm, method)."""
-    depth, method, _ = measure_groove_sequence([path], debug_path=debug_path, use_vlm=use_vlm)
-    return depth, method
+    r = read_groove(path, debug_path)
+    if r:
+        return _clip(r.depth_mm), "cv"
+    if not use_vlm:
+        return None, "none"
+    try:
+        est = vlm.ask_images(VLM_PROMPT.format(order="photo 1: one groove (report it as center)"), [path], schema=VLMDepth, strong=True)
+        v = est.get("center_mm")
+        return (_clip(v), "vlm") if v is not None else (None, "none")
+    except Exception:
+        return None, "none"
