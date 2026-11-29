@@ -1,4 +1,4 @@
--- Ejecutar UNA vez en Supabase (SQL Editor). Estado del coche en el taller, guardado en su inspección de ENTRADA:
+-- Lo aplica python -m scripts.migrate (Tiger Data o PostgreSQL). Estado del coche en el taller, guardado en su inspección de ENTRADA:
 --   registered  = registrado (escaneado a la entrada)
 --   in_progress = en proceso (en reparación)
 --   delivered   = entregado (se hizo el vídeo 360° de salida o se marcó a mano)

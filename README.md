@@ -61,15 +61,36 @@ python -m venv .venv
 pip install -r requirements.txt
 cp .env.example .env            # Windows: copy .env.example .env
 
-# Base de datos (opción A: Docker)
-docker compose up -d db
-# (opción B: PostgreSQL local) → crear BD rodi_vision y ejecutar persistence/sql/schema.sql y seed.sql
-# (opción C: Supabase) → SQL Editor: schema.sql + seed.sql. Si la BD ya existía: migration_002_fr_reporte.sql
+# Base de datos (principal: Tiger Data, ver la sección siguiente)
+python -m scripts.migrate --init   # crea esquema + demo + hypertable en la BD de DATABASE_URL
+# (plan B sin internet: Docker) → docker compose up -d db  y  python -m scripts.migrate
 # Rellenar GEMINI_API_KEY (niveles 2 y 5) y, para el correo, ver docs/automatizacion.md
 
 uvicorn presentation.api.main:app --reload --host 0.0.0.0
 # → http://localhost:8000/docs
 ```
+
+### Tiger Data (historial del dibujo y predicción)
+
+Cada ranura medida queda guardada con su fecha en `tread_readings`. Con **Tiger Data** (PostgreSQL + TimescaleDB)
+esa tabla es una **hypertable** y el resumen diario `tire_daily` es un **continuous aggregate**. Con eso la app calcula
+el ritmo de desgaste real de cada rueda y cuándo llegará a 3 mm y a 1,6 mm (`GET /vehicles/{plate}/wear`), y el inicio
+muestra «El taller esta semana» con los clientes a los que avisar (`GET /vehicles/dashboard`).
+
+1. Crear un servicio en [console.cloud.timescale.com](https://console.cloud.timescale.com) (región Europa) y copiar
+   la URL de conexión de **Connect**.
+2. Ponerla en el `.env` y preparar la base de datos (o doble clic en `preparar-tiger.bat`):
+
+```bash
+# .env → DATABASE_URL=postgres://tsdbadmin:...@xxxx.tsdb.cloud.timescale.com:3xxxx/tsdb?sslmode=require
+python -m scripts.migrate --init      # esquema + migraciones + demo + hypertable (se puede repetir)
+python -m scripts.migrate             # solo migraciones, en una BD que ya tenía el esquema
+python -m scripts.copy_from_supabase  # opcional: copia las inspecciones guardadas antes en Supabase (SUPABASE_URL)
+```
+
+En PostgreSQL normal (Docker, local) todo funciona igual, con tablas normales en vez de hypertable. Si un neumático
+sube más de 1 mm entre visitas se trata como nuevo y el ritmo empieza de cero; con menos de 30 días entre la
+primera y la última visita no se calcula ritmo.
 
 ### Frontend
 
@@ -93,7 +114,7 @@ pytest
 - **Backend:** Python 3.12, FastAPI, Pydantic, OpenCV
 - **IA:** Google Gemini (`GEMINI_MODEL`, con modelos de respaldo) para leer el flanco (nivel 2), el respaldo del nivel 3 y los daños del vídeo (nivel 5). Nivel 1, la medida con moneda del nivel 3 y el nivel 4 funcionan sin IA, en local
 - **Automatización:** correo por SMTP y/o webhook de n8n
-- **BD:** PostgreSQL / Supabase
+- **BD:** **Tiger Data** (PostgreSQL en la nube con TimescaleDB: hypertable `tread_readings` + continuous aggregate `tire_daily`)
 - **Frontend:** React + TypeScript + Vite, Tailwind CSS, react-three-fiber (3D), i18next (FR · ES · CA · PT · EN), PWA
 
 ## ⚠️ Datos de Rodi

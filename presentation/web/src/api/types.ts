@@ -183,3 +183,31 @@ export interface VehicleHistoryRow {
   total_jobs: number
   last_visit: string | null
 }
+
+/** Historial del dibujo y predicción (Tiger Data) = WearPoint / WearForecast / WorkshopDashboard del backend. */
+export interface WearPoint {
+  day: string
+  min_mm: number
+  mileage_km: number | null
+  demo: boolean
+}
+
+export interface WearForecast {
+  position: TirePosition
+  points: WearPoint[]
+  mm_per_month: number | null
+  mm_per_10000_km: number | null
+  replace_date: string | null
+  legal_date: string | null
+  replace_km: number | null
+  replaced_since: string | null
+  demo: boolean
+}
+
+export interface WorkshopDashboard {
+  backend: string
+  cars_this_week: number
+  tires_to_change: number
+  damages_per_day: [string, number][]
+  to_call: [string, TirePosition, string, boolean][]
+}

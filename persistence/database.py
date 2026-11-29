@@ -1,4 +1,4 @@
-"""Conexión a PostgreSQL (local, Docker o Supabase: solo cambia DATABASE_URL)."""
+"""Conexión a PostgreSQL (Tiger Data, local o Docker: solo cambia DATABASE_URL)."""
 import os
 from contextlib import contextmanager
 

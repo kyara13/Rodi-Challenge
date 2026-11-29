@@ -1,10 +1,10 @@
 # Correo automático a recepción
 
 Cuando el mecánico pulsa **"Enviar reporte a recepción"**, la app llama a `POST /inspections`.
-El backend guarda la revisión en Supabase y después envía el reporte (`business/services/report_service.py`).
+El backend guarda la revisión en Tiger Data (PostgreSQL) y después envía el reporte (`business/services/report_service.py`).
 
 ```
-Móvil del mecánico ──► FastAPI ──► Supabase (inspections, tires, damages, quote_lines)
+Móvil del mecánico ──► FastAPI ──► Tiger Data (inspections, tires, damages, quote_lines)
                           │
                           ├──► SMTP ─────────────► correo a recepción
                           └──► webhook n8n/Make ─► flujo visual ─► correo (y lo que queráis: Slack, Sheets...)

@@ -1,6 +1,6 @@
 """Check-in / check-out storage by plate (extra: "was this scratch already there?" across visits).
 
-DATABASE_URL in .env: postgresql://... (Supabase, needs psycopg) or empty for a local SQLite file.
+DATABASE_URL in .env: postgres(ql)://... (Tiger Data / PostgreSQL, needs psycopg) or empty for a local SQLite file.
 One table, JSON columns as text, so the same SQL runs on both.
 """
 import json

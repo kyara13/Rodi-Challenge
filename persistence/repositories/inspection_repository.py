@@ -148,7 +148,7 @@ def latest_entry_damages(plate: str) -> list[Damage]:
 def set_status(entry_id: str, status: str) -> None:
     with get_conn() as conn:
         if not _has_status(conn):
-            raise RuntimeError("Falta ejecutar persistence/sql/migration_003_estado_coche.sql en Supabase")
+            raise RuntimeError("Falta ejecutar persistence/sql/migration_003_estado_coche.sql (python -m scripts.migrate)")
         conn.execute(
             "UPDATE inspections SET status = %s, status_updated_at = now() WHERE id = %s AND kind = 'entry'",
             (status, entry_id))

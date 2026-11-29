@@ -5,6 +5,7 @@ import { Camera, Loader2, LogOut, Mail, RefreshCw, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { ActiveCar, CarStatus } from '../api/types'
 import StatusChip from '../components/StatusChip'
+import WorkshopCard from '../components/WorkshopCard'
 import { vibrate } from '../lib/feedback'
 import { useScan } from '../store/scan'
 
@@ -138,6 +139,8 @@ export default function Home() {
           </div>
         )}
       </section>
+
+      <WorkshopCard />
 
       {open && (
         <div className="fixed inset-0 z-40 flex items-end bg-black/40" role="dialog" aria-modal="true" aria-label={open.plate} onClick={() => setOpen(null)}>

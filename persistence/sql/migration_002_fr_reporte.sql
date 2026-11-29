@@ -1,4 +1,4 @@
--- Ejecutar UNA vez en Supabase (SQL Editor) si la base de datos ya existía antes de este cambio.
+-- Lo aplica python -m scripts.migrate (Tiger Data o PostgreSQL) si la base de datos ya existía antes de este cambio.
 -- Añade: francés, datos del mecánico y del correo a recepción, y el porqué de cada línea del presupuesto.
 ALTER TABLE inspections ADD COLUMN IF NOT EXISTS mechanic TEXT;
 ALTER TABLE inspections ADD COLUMN IF NOT EXISTS mechanic_notes TEXT;

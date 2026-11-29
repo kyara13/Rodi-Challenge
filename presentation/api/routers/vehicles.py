@@ -1,7 +1,8 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from business.domain.models import ActiveCar, CarStatus, PlateState
+from business.domain.models import ActiveCar, CarStatus, Inspection, PlateState, WearForecast, WorkshopDashboard
+from business.services import wear_service
 from persistence.repositories import inspection_repository
 
 router = APIRouter(prefix="/vehicles", tags=["vehicles"])
@@ -11,6 +12,15 @@ router = APIRouter(prefix="/vehicles", tags=["vehicles"])
 def history():
     """Datos para la pantalla de historial (vista vehicle_history)."""
     return inspection_repository.history()
+
+
+@router.get("/dashboard", response_model=WorkshopDashboard)
+def dashboard():
+    """Taller (últimos 7 días): coches, neumáticos para cambiar, daños por día y clientes a los que avisar."""
+    try:
+        return wear_service.dashboard()
+    except Exception as e:
+        raise HTTPException(503, f"Base de datos no disponible: {e}")
 
 
 @router.get("/active", response_model=list[ActiveCar])
@@ -30,6 +40,28 @@ def plate_state(plate: str):
         return inspection_repository.plate_state(clean)
     except Exception:
         return PlateState(plate=clean)  # sin base de datos: se trata como entrada
+
+
+def _clean(plate: str) -> str:
+    return plate.replace(" ", "").replace("-", "").upper()
+
+
+@router.get("/{plate}/wear", response_model=list[WearForecast])
+def wear(plate: str):
+    """Ritmo de desgaste de cada neumático (historial en Tiger Data) y cuándo llegará a 3 mm y a 1,6 mm."""
+    try:
+        return wear_service.forecast(_clean(plate))
+    except Exception:
+        return []  # sin base de datos no hay historial
+
+
+@router.post("/{plate}/wear", response_model=list[WearForecast])
+def wear_with_current(plate: str, inspection: Inspection):
+    """Igual, sumando la inspección que se está haciendo ahora (antes de guardarla)."""
+    try:
+        return wear_service.forecast(_clean(plate), current=inspection)
+    except Exception:
+        return []
 
 
 class StatusChange(BaseModel):

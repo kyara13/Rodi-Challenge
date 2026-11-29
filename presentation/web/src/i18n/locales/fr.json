@@ -335,5 +335,26 @@
     "mirror": "Rétroviseur",
     "wheel_rim": "Jante",
     "other": "Autre zone"
+  },
+  "wearForecast": {
+    "title": "Usure d'après ses visites",
+    "dueNow": "{{tire}} est déjà à 3 mm : à remplacer",
+    "dueOn": "{{tire}} atteindra 3 mm vers {{date}}. Prendre rendez-vous avant.",
+    "reaches3": "3 mm vers {{date}}",
+    "newTire": "Pneu neuf depuis le {{date}}",
+    "noTrend": "Il faut une autre visite pour calculer le rythme",
+    "month": "mois",
+    "today": "aujourd'hui",
+    "note": "Ligne : visites mesurées · pointillés : projection au rythme actuel (Tiger Data).",
+    "demo": "Inclut des données de démo."
+  },
+  "workshop": {
+    "title": "L'atelier cette semaine",
+    "cars": "Voitures",
+    "tiresToChange": "Pneus à changer",
+    "toCall": "À prévenir (3 mm dans 60 jours)",
+    "overdue": "déjà à 3 mm",
+    "nobody": "Personne pour l'instant",
+    "demo": "démo"
   }
 }

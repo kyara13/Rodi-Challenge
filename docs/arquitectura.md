@@ -16,7 +16,7 @@
                                 │ llama a
 ┌──────────────────────────── PERSISTENCE ─────────────────────────────┐
 │  database.py      conexión PostgreSQL                                │
-│  repositories/    SQL puro (inspecciones, precios, historial)        │
+│  repositories/    SQL puro (inspecciones, precios, historial, desgaste) │
 │  sql/             schema.sql + seed.sql                              │
 └──────────────────────────────────────────────────────────────────────┘
 ```

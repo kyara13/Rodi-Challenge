@@ -1,5 +1,5 @@
 -- =========================================================
--- Rodi Vision · Esquema de base de datos (PostgreSQL / Supabase)
+-- Rodi Vision · Esquema de base de datos (PostgreSQL / Tiger Data)
 -- Idea: tablas relacionales para lo que se consulta (historial,
 -- costes, comparativa entrada/salida) + columna JSONB "raw" con
 -- la salida completa del análisis, por si cambia el formato.
