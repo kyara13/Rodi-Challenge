@@ -20,3 +20,43 @@
 
 html, body, #root { height: 100%; }
 body { @apply bg-rodi-bg text-rodi-text font-sans antialiased; }
+
+/* ---------- Ajustes > Accesibilidad: tamaño del texto ---------- */
+html[data-text-size="large"] { font-size: 112.5%; }
+html[data-text-size="xlarge"] { font-size: 125%; }
+
+/* ---------- Ajustes > Apariencia: tema oscuro ----------
+   Fuera de @layer para que gane a las utilidades de Tailwind sin tocar cada pantalla. */
+html.dark { color-scheme: dark; }
+html.dark body, html.dark .bg-rodi-bg { background: #151618; color: #E6E6E6; }
+html.dark .bg-white { background: #232427; }
+html.dark .bg-\[\#F4F4F2\], html.dark .bg-\[\#EDEDEA\], html.dark .bg-\[\#E8EAED\], html.dark .bg-rodi-gray { background: #2E2F33; }
+html.dark .text-rodi-dark, html.dark .text-rodi-text, html.dark .text-\[\#3F4044\] { color: #F0F0F0; }
+html.dark .text-\[\#5E5F63\], html.dark .text-gray-500, html.dark .text-gray-600 { color: #A9AAAE; }
+html.dark .text-gray-400 { color: #7C7D82; }
+html.dark .border-\[\#C9CACD\], html.dark .border-\[\#EDEDEA\], html.dark .border-\[\#D5D5D2\], html.dark .border-gray-200, html.dark .border-rodi-line { border-color: #3A3B40; }
+html.dark .border-rodi-dark { border-color: #8A8B90; }
+html.dark .border-white { border-color: #232427; }
+html.dark .bg-\[\#C9CACD\] { background: #4A4B50; }
+
+/* Bloques oscuros (cabecera, saludo): casi negros. Botones principales: se invierten (claros con texto oscuro) */
+html.dark .bg-rodi-dark { background: #0E0F10; }
+html.dark button.bg-rodi-dark, html.dark a.bg-rodi-dark { background: #F0F0F0; color: #1A1B1D; }
+html.dark button.bg-rodi-dark.text-white, html.dark a.bg-rodi-dark.text-white, html.dark button.bg-rodi-dark .text-white, html.dark a.bg-rodi-dark .text-white { color: #1A1B1D; }
+
+/* Lo amarillo de marca siempre con texto oscuro */
+html.dark .bg-rodi-yellow, html.dark .bg-rodi-yellow.text-rodi-dark, html.dark .bg-rodi-yellow .text-rodi-dark { color: #36373A; }
+
+/* Avisos de estado: fondos tintados oscuros y texto claro del mismo color */
+html.dark .bg-\[\#FDE2E2\] { background: #3A1F1F; }
+html.dark .bg-\[\#E3F4EA\] { background: #1C3326; }
+html.dark .bg-\[\#FFF4C2\], html.dark .bg-\[\#FFF8D6\] { background: #3A3315; }
+html.dark .bg-\[\#E6EEFB\] { background: #1C2A40; }
+html.dark .bg-\[\#FFE4D3\] { background: #3D2617; }
+html.dark .bg-\[\#DDE3EA\] { background: #2B3138; }
+html.dark .text-\[\#A11D1D\], html.dark .text-\[\#C92A2A\] { color: #FF8A8A; }
+html.dark .text-\[\#1B6B3A\] { color: #6FD49A; }
+html.dark .text-\[\#7A5B00\] { color: #F2C94C; }
+html.dark .text-\[\#1F4E9C\] { color: #8DB4F5; }
+html.dark .text-\[\#A63E00\], html.dark .text-\[\#7A2E00\] { color: #FF9F66; }
+html.dark .border-\[\#A11D1D\], html.dark .border-\[\#C92A2A\] { border-color: #FF8A8A; }

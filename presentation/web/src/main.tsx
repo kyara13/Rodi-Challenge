@@ -4,6 +4,9 @@ import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import './i18n'
 import App from './App'
+import { applyAppearance } from './lib/appearance'
+
+applyAppearance()
 
 // Quitar el service worker que dejaron las versiones anteriores (servía la app vieja desde la caché)
 if ('serviceWorker' in navigator) {

@@ -64,3 +64,8 @@ export function sayDepth(mm: number, ...after: string[]) {
 export function sayDamageCount(n: number) {
   say(n <= 0 ? 'no_damages' : n === 1 ? 'damage_one' : `damages_${Math.min(n, 20)}`)
 }
+
+/** ¿Está sonando ahora una frase de la app? (el control por voz no escucha mientras tanto) */
+export function isSpeaking() {
+  return current !== null
+}

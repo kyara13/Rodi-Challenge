@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { say } from '../lib/voice'
 import { vibrate } from '../lib/feedback'
+import { getSettings } from '../lib/settings'
+import { startVoiceCommands, type VoiceCommand } from '../lib/voiceCommands'
+import VoiceCommandBadge from './VoiceCommandBadge'
 
 /**
  * Cámara en vivo con recuadro guía para Rodi Vision.
@@ -63,6 +66,33 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   useEffect(() => {
     if (step?.voice) say(step.voice)
   }, [step?.id])
+  // Control por voz (solo en la ráfaga de ruedas): "foto", "repetir", "siguiente"
+  const [listening, setListening] = useState(false)
+  const [heard, setHeard] = useState<VoiceCommand | null>(null)
+  const voiceActions = useRef<Record<VoiceCommand, () => void>>({ capture: () => undefined, repeat: () => undefined, next: () => undefined })
+  useEffect(() => {
+    if (!steps || !getSettings().voiceCommands) return
+    let stop: (() => void) | null = null
+    let closed = false
+    let hideHeard = 0
+    startVoiceCommands(
+      (cmd) => {
+        setHeard(cmd)
+        window.clearTimeout(hideHeard)
+        hideHeard = window.setTimeout(() => setHeard(null), 1400)
+        voiceActions.current[cmd]()
+      },
+      setListening,
+    ).then((s) => {
+      if (closed) s()
+      else stop = s
+    })
+    return () => {
+      closed = true
+      window.clearTimeout(hideHeard)
+      stop?.()
+    }
+  }, [])
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const sampleCanvas = useRef<HTMLCanvasElement | null>(null)
@@ -338,6 +368,12 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     else onClose()
   }
 
+  /** "Repetir": vuelve a la foto anterior para hacerla otra vez (la nueva sustituye a la vieja). */
+  function previousStep() {
+    if (steps && idx > 0) setIdx(idx - 1)
+  }
+  voiceActions.current = { capture, repeat: previousStep, next: skipStep }
+
   const onFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -437,6 +473,8 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
           </button>
         </div>
       )}
+
+      {steps && !error && <VoiceCommandBadge listening={listening} heard={heard} />}
 
       {/* Comprobaciones en vivo + controles */}
       <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-5 px-4 pb-[max(28px,env(safe-area-inset-bottom))]">

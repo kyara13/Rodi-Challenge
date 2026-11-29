@@ -7,6 +7,9 @@ export interface Settings {
   includeWhatsapp: boolean
   allowAiDepth: boolean // si no se ve la moneda, ¿aceptar la estimación de la IA? (no es una medida)
   voice: boolean // la app dice en voz alta cada paso y cada medida (manos sucias, sin mirar la pantalla)
+  voiceCommands: boolean // en la cámara de ruedas: decir "foto", "repetir" o "siguiente" sin tocar la pantalla
+  theme: 'light' | 'dark' | 'system'
+  textSize: 'normal' | 'large' | 'xlarge'
 }
 
 const KEY = 'rodi-settings'
@@ -19,6 +22,9 @@ export const DEFAULT_SETTINGS: Settings = {
   includeWhatsapp: true,
   allowAiDepth: false,
   voice: true,
+  voiceCommands: true,
+  theme: 'light',
+  textSize: 'normal',
 }
 
 export function getSettings(): Settings {

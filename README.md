@@ -52,6 +52,26 @@ python -m scripts.make_voice --dry-run          # cuántas frases y caracteres
 python -m scripts.make_voice --langs es,ca,en   # genera los mp3 (unos 3.900 caracteres por idioma)
 ```
 
+## Accesibilidad: control por voz (demo)
+
+El mecánico suele tener las manos ocupadas o sucias. Como demo, en la **cámara del escaneo de ruedas** (flanco y las tres ranuras) la app escucha sola y entiende tres órdenes, en los cinco idiomas de la app:
+
+| Orden | Qué hace |
+|---|---|
+| «foto» / «photo» | Hace la foto (igual que tocar el botón) |
+| «repetir» / «répète» / «repeat» | Vuelve a la foto anterior para repetirla |
+| «siguiente» / «suivant» / «next» | Salta al siguiente paso |
+
+- Usa el reconocedor de voz nativo de Android con el plugin `@capgo/capacitor-speech-recognition`: sin API externa ni coste. La primera vez la app pide permiso de micrófono.
+- Mientras la app dice sus instrucciones en voz alta, no escucha, para no oírse a sí misma.
+- Se puede desactivar en *Ajustes → Idioma y accesibilidad → Control por voz en la cámara*. Los botones siguen funcionando igual.
+- Código: `presentation/web/src/lib/voiceCommands.ts`.
+
+### Limitaciones y mejoras futuras
+
+- **Alcance:** por tiempo, el control por voz solo está en la cámara de ruedas. La idea a gran escala es un sistema de accesibilidad manos libres en toda la app: el mecánico solo sostiene el móvil y no tiene que tocar ningún botón (matrícula, vídeo de 360°, revisión y envío del informe).
+- **Ruido del taller:** con compresores o pistolas de impacto cerca, el reconocedor puede no oír la orden. Mejoras previstas: cancelación de ruido, una palabra de activación («Rodi, foto»), un modelo de palabras clave en el propio móvil y la posibilidad de usar auriculares con micrófono.
+
 ## Arquitectura (3 capas)
 
 ```
