@@ -39,6 +39,19 @@ python grade.py --level 4 --input car.json          --out out/l4
 python grade.py --level 5 --input videos-360/       --out out/l5
 ```
 
+### Voz (ElevenLabs)
+
+La app dice en voz alta la instrucción de cada foto, los mm de cada ranura ("cinco coma dos milímetros"),
+el resultado del vídeo y "informe enviado": el mecánico trabaja con las manos sucias sin mirar la pantalla.
+Las frases se generan **una vez** con ElevenLabs y van dentro de la app (`presentation/web/public/voice/`),
+así que funcionan sin conexión y sin gastar créditos en la demo. Se apaga en Ajustes.
+
+```bash
+# .env: ELEVENLABS_API_KEY=...
+python -m scripts.make_voice --dry-run          # cuántas frases y caracteres
+python -m scripts.make_voice --langs es,ca,en   # genera los mp3 (unos 3.900 caracteres por idioma)
+```
+
 ## Arquitectura (3 capas)
 
 ```
@@ -114,6 +127,7 @@ pytest
 - **Backend:** Python 3.12, FastAPI, Pydantic, OpenCV
 - **IA:** Google Gemini (`GEMINI_MODEL`, con modelos de respaldo) para leer el flanco (nivel 2), el respaldo del nivel 3 y los daños del vídeo (nivel 5). Nivel 1, la medida con moneda del nivel 3 y el nivel 4 funcionan sin IA, en local
 - **Automatización:** correo por SMTP y/o webhook de n8n
+- **Voz:** ElevenLabs (`eleven_multilingual_v2`), frases pregeneradas con `scripts/make_voice.py`
 - **BD:** **Tiger Data** (PostgreSQL en la nube con TimescaleDB: hypertable `tread_readings` + continuous aggregate `tire_daily`)
 - **Frontend:** React + TypeScript + Vite, Tailwind CSS, react-three-fiber (3D), i18next (FR · ES · CA · PT · EN), PWA
 

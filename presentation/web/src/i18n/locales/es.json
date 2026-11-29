@@ -292,7 +292,9 @@
     "serverOk": "Conectado. La clave de Gemini está cargada.",
     "serverNoKey": "Conectado, pero el backend no tiene GEMINI_API_KEY: no leerá matrículas, flancos ni vídeos.",
     "serverUsed": "Se usa",
-    "serverReset": "Volver a la de por defecto"
+    "serverReset": "Volver a la de por defecto",
+    "voice": "Decir los pasos y las medidas en voz alta",
+    "voiceHelp": "Para trabajar sin mirar la pantalla: instrucción de cada foto, mm de cada ranura y resultado del vídeo."
   },
   "history": {
     "title": "Historial",

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowRight, Camera, Loader2, Plus, Video as VideoIcon, X } from 'lucide-react'
@@ -6,6 +6,7 @@ import { api, mediaUrl } from '../../api/client'
 import type { Damage } from '../../api/types'
 import ScanHeader from '../../components/scan/ScanHeader'
 import { vibrate } from '../../lib/feedback'
+import { say, sayDamageCount } from '../../lib/voice'
 import { useScan } from '../../store/scan'
 
 const ZONES_LIST = ['front_bumper', 'rear_bumper', 'hood', 'roof', 'trunk', 'front_left_door', 'front_right_door', 'rear_left_door', 'rear_right_door', 'left_fender', 'right_fender', 'windshield', 'mirror', 'wheel_rim', 'other']
@@ -23,12 +24,17 @@ export default function Video() {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Instrucción en voz alta al llegar a este paso, si aún no hay vídeo analizado
+  useEffect(() => {
+    if (!draft.damages.length) say('video_start')
+  }, [])
 
   async function onVideo(file: File | undefined) {
     if (!file) return
     startClock()
     setBusy(true)
     setError(null)
+    say('video_busy')
     try {
       const r = await api.analyzeVideo(file)
       update({
@@ -38,12 +44,14 @@ export default function Video() {
         model: draft.model || r.vehicle?.split(' ').slice(1).join(' ') || '',
       })
       vibrate(r.damages.length ? 'warning' : 'success')
+      sayDamageCount(r.damages.length)
       const plate = (r.plate ?? '').replace(/[\s-]/g, '').toUpperCase()
       if (plate && draft.plate && plate !== draft.plate.replace(/[\s-]/g, '').toUpperCase()) {
         setError(t('scan.plateMismatch', { video: plate, typed: draft.plate }))
       }
     } catch (e) {
       vibrate('error')
+      say('video_error')
       setError(`${t('scan.videoError')}: ${(e as Error).message}`)
     } finally {
       setBusy(false)

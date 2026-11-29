@@ -292,7 +292,9 @@
     "serverOk": "Connecté. La clé Gemini est chargée.",
     "serverNoKey": "Connecté, mais le backend n'a pas de GEMINI_API_KEY : il ne lira ni plaques, ni flancs, ni vidéos.",
     "serverUsed": "Utilisée",
-    "serverReset": "Revenir à celle par défaut"
+    "serverReset": "Revenir à celle par défaut",
+    "voice": "Annoncer les étapes et les mesures à voix haute",
+    "voiceHelp": "Pour travailler sans regarder l'écran : consigne de chaque photo, mm de chaque rainure et résultat de la vidéo."
   },
   "history": {
     "title": "Historique",

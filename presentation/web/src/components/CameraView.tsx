@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { say } from '../lib/voice'
 import { vibrate } from '../lib/feedback'
 
 /**
@@ -19,6 +20,7 @@ export interface CameraStep {
   id: string
   mode: CameraMode
   title: string
+  voice?: string // frase que se dice al llegar a este paso (lib/voice.ts)
 }
 export type StepState = 'busy' | 'ok' | 'warn' | 'error'
 
@@ -54,6 +56,10 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   const step = steps?.[idx]
   const curMode: CameraMode = step?.mode ?? mode
   const curTitle = step?.title ?? title
+  // Instrucción en voz alta al llegar a cada foto de la ráfaga
+  useEffect(() => {
+    if (step?.voice) say(step.voice)
+  }, [step?.id])
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const sampleCanvas = useRef<HTMLCanvasElement | null>(null)

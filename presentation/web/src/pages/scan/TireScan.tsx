@@ -12,6 +12,7 @@ import ScanHeader from '../../components/scan/ScanHeader'
 import SidewallBoxes from '../../components/scan/SidewallBoxes'
 import { formatMm } from '../../config/thresholds'
 import { vibrate } from '../../lib/feedback'
+import { say, sayDepth } from '../../lib/voice'
 import { POSITIONS, tireDepths, tireDone, useScan, ZONES } from '../../store/scan'
 
 type StepId = 'sidewall' | Zone
@@ -36,12 +37,13 @@ export default function TireScan() {
   const [notice, setNotice] = useState<NoticeData | null>(null)
   const closeNotice = useCallback(() => setNotice(null), [])
   const autoOpened = useRef<string | null>(null)
+  const wasDone = useRef<boolean | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
 
   const stepFor = (id: StepId): CameraStep =>
     id === 'sidewall'
-      ? { id, mode: 'tire', title: t('scan.sidewall') }
-      : { id, mode: 'tread', title: t(`tire.${id}`) }
+      ? { id, mode: 'tire', title: t('scan.sidewall'), voice: 'step_sidewall' }
+      : { id, mode: 'tread', title: t(`tire.${id}`), voice: `step_${id}` }
 
   /** Fotos que faltan de esta rueda, en orden: flanco, interior, centro, exterior. */
   function missingSteps(): CameraStep[] {
@@ -71,6 +73,17 @@ export default function TireScan() {
     if (t0 && !t0.sidewall && !t0.code && Object.keys(t0.grooves).length === 0) openBurst(missingSteps())
   }, [position])
 
+  // Rueda terminada: decirlo y a cuál ir después (solo al pasar de "falta algo" a "hecha")
+  const nowDone = POSITIONS.includes(position as TirePosition) ? tireDone(draft.tires[position as TirePosition]) : false
+  useEffect(() => {
+    if (wasDone.current === false && nowDone) {
+      const i = POSITIONS.indexOf(position as TirePosition)
+      const next = POSITIONS.slice(i + 1).concat(POSITIONS.slice(0, i)).find((p) => !tireDone(draft.tires[p]))
+      say('tire_done', next ? `next_${next}` : 'all_tires_done')
+    }
+    wasDone.current = nowDone
+  }, [nowDone, position])
+
   if (!POSITIONS.includes(position as TirePosition)) return <Navigate to="/scan/tires" replace />
   const pos = position as TirePosition
   const tire = draft.tires[pos]
@@ -95,9 +108,11 @@ export default function TireScan() {
         setStatus((st) => ({ ...st, sidewall: ok ? 'ok' : 'warn' }))
         setNote((n) => ({ ...n, sidewall: ok ? `${spec.width_mm}/${spec.aspect_ratio} R${spec.rim_inches}` : undefined }))
         vibrate(ok ? 'success' : 'warning')
+        say(ok ? 'sidewall_ok' : 'sidewall_bad')
       } catch (e) {
         setStatus((st) => ({ ...st, sidewall: 'error' }))
         vibrate('error')
+        say('sidewall_bad')
         setNotice(makeNotice('error', `${t('scan.sidewallError')}: ${(e as Error).message}`))
       }
       return
@@ -109,10 +124,18 @@ export default function TireScan() {
       setStatus((st) => ({ ...st, [id]: state }))
       setNote((n) => ({ ...n, [id]: g.depth_mm === null ? undefined : `${formatMm(g.depth_mm)} mm` }))
       vibrate(state === 'ok' ? 'success' : state === 'warn' ? 'warning' : 'error')
+      if (g.depth_mm === null) {
+        // "moneda entera a la vista" (lector nuevo): foto con el ángulo equivocado, no falta la moneda
+        const wrongAngle = g.quality_warnings.some((w) => w.toLowerCase().includes('moneda entera'))
+        say(wrongAngle ? 'coin_retake' : 'coin_missing')
+      } else {
+        sayDepth(g.depth_mm, ...(g.depth_mm < 1.6 ? ['below_legal'] : []), ...(state === 'warn' ? ['check'] : []))
+      }
       if (g.depth_mm === null) setNotice(makeNotice('error', t('scan.coinMissing', { zone: t(`tire.${id}`) })))
     } catch (e) {
       setStatus((st) => ({ ...st, [id]: 'error' }))
       vibrate('error')
+      say('error')
       setNotice(makeNotice('error', `${t('scan.grooveError')}: ${(e as Error).message}`))
     }
   }

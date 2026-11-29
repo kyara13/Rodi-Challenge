@@ -99,6 +99,7 @@ export default function Settings() {
       <div className="flex flex-col gap-1 rounded-2xl bg-white px-4 pt-4 pb-1">
         <h2 className="text-sm font-bold tracking-wide text-[#5E5F63] uppercase">{t('settings.measure')}</h2>
         <Toggle label={t('settings.allowAi')} help={t('settings.allowAiHelp')} checked={s.allowAiDepth} onChange={(v) => set({ allowAiDepth: v })} />
+        <Toggle label={t('settings.voice')} help={t('settings.voiceHelp')} checked={s.voice} onChange={(v) => set({ voice: v })} />
       </div>
 
       <div className="flex flex-col gap-3 rounded-2xl bg-white p-4">

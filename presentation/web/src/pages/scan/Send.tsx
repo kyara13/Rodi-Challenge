@@ -6,6 +6,7 @@ import { api } from '../../api/client'
 import type { Inspection, SaveResult } from '../../api/types'
 import ScanHeader from '../../components/scan/ScanHeader'
 import { vibrate } from '../../lib/feedback'
+import { say } from '../../lib/voice'
 import { toInspection, useScan, type SentItem } from '../../store/scan'
 
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })
@@ -44,6 +45,7 @@ export default function Send() {
       const r = await api.send({ ...toInspection(draft), decision: draft.kind === 'entry' ? decision ?? 'accepted' : null })
       setSent(r)
       vibrate('success')
+      say('sent')
       const i = r.inspection
       const list: SentItem[] = JSON.parse(localStorage.getItem('rodi-sent') ?? '[]')
       list.unshift({
