@@ -56,8 +56,10 @@ def join_fields(t: dict) -> str:
 
 def spec_from_transcription(t: dict) -> TyreSpec:
     spec = decode_tyre_text(join_fields(t))
-    if t.get("brand") and not spec.brand:
-        spec.brand = t["brand"].strip().title()
+    brand = (t.get("brand") or "").strip()
+    # A brand never has digit groups; if the model put the size there ("T125/90D17"), it is not a brand
+    if brand and not spec.brand and sum(c.isdigit() for c in brand) < 3:
+        spec.brand = brand.title()
     if t.get("model"):
         spec.model = t["model"].strip()
     return spec

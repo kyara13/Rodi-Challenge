@@ -75,6 +75,11 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   const [sharp, setSharp] = useState<Check>('pending')
   const [flash, setFlash] = useState(false)
   const [capturingBurst, setCapturingBurst] = useState(false)
+  // Zoom con dos dedos: zoom real de la cámara si el móvil lo ofrece; si no, zoom digital (recorte del centro)
+  const [zoom, setZoom] = useState(1)
+  const zoomRef = useRef(1)
+  const hwZoom = useRef<{ min: number; max: number } | null>(null)
+  const pinch = useRef<{ dist: number; zoom: number } | null>(null)
   const lastDarkBuzz = useRef(0)
 
   // Aviso de poca luz: una vibración corta al pasar a oscuro (como mucho cada 6 s)
@@ -111,6 +116,8 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         const track = stream.getVideoTracks()[0]
         const caps = track.getCapabilities?.() as MediaTrackCapabilities & { torch?: boolean }
         setTorchAvailable(Boolean(caps?.torch))
+        const z = (caps as MediaTrackCapabilities & { zoom?: { min: number; max: number } })?.zoom
+        hwZoom.current = z && z.max > z.min ? { min: z.min, max: z.max } : null
       } catch (e) {
         const name = (e as DOMException).name
         setError(
@@ -193,7 +200,10 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         resolve(null)
         return
       }
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+      const dz = hwZoom.current ? 1 : zoomRef.current // zoom digital: se guarda solo el centro que se ve
+      const sw = video.videoWidth / dz
+      const sh = video.videoHeight / dz
+      ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height)
 
       // Medir nitidez rápida en el centro (donde está la moneda) para elegir el mejor fotograma ancla
       const cw = Math.min(120, canvas.width)
@@ -293,6 +303,34 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     }
   }
 
+  const MAX_DIGITAL_ZOOM = 4
+  function applyZoom(z: number) {
+    const hw = hwZoom.current
+    const lo = hw ? Math.max(1, hw.min) : 1
+    const hi = hw ? Math.min(hw.max, 8) : MAX_DIGITAL_ZOOM
+    const next = Math.round(Math.min(hi, Math.max(lo, z)) * 10) / 10
+    if (next === zoomRef.current) return
+    zoomRef.current = next
+    setZoom(next)
+    const track = streamRef.current?.getVideoTracks()[0]
+    if (hw && track) {
+      track.applyConstraints({ advanced: [{ zoom: next } as MediaTrackConstraintSet] }).catch(() => {
+        hwZoom.current = null // el móvil no lo acepta: pasar a zoom digital
+      })
+    }
+  }
+
+  const touchDist = (t: React.TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) pinch.current = { dist: touchDist(e.touches), zoom: zoomRef.current }
+  }
+  const onTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinch.current) applyZoom(pinch.current.zoom * (touchDist(e.touches) / pinch.current.dist))
+  }
+  const onTouchEnd = (e: React.TouchEvent) => {
+    if (e.touches.length < 2) pinch.current = null
+  }
+
   function skipStep() {
     if (steps && idx < steps.length - 1) setIdx(idx + 1)
     else onClose()
@@ -305,9 +343,28 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   }
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-black font-sans text-white">
-      {/* Vídeo en vivo */}
-      <video ref={videoRef} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
+    <div
+      className="fixed inset-0 z-50 touch-none overflow-hidden bg-black font-sans text-white"
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+    >
+      {/* Vídeo en vivo (con zoom digital se amplía la vista igual que se recorta la foto) */}
+      <video
+        ref={videoRef}
+        playsInline
+        muted
+        className="absolute inset-0 h-full w-full object-cover"
+        style={!hwZoom.current && zoom > 1 ? { transform: `scale(${zoom})` } : undefined}
+      />
+      {zoom > 1 && (
+        <button
+          onClick={() => applyZoom(1)}
+          className="absolute left-1/2 top-[26%] z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[15px] font-bold"
+        >
+          {zoom.toFixed(1)}×
+        </button>
+      )}
 
       {/* Recuadro guía según el modo */}
       {!error && <Overlay mode={curMode} />}

@@ -106,7 +106,8 @@ export default function TireScan() {
         updateTire(pos, { sidewall: spec, code: spec.raw_text ?? '' })
         const ok = Boolean(spec.width_mm || spec.rim_inches || spec.dot || spec.brand)
         setStatus((st) => ({ ...st, sidewall: ok ? 'ok' : 'warn' }))
-        setNote((n) => ({ ...n, sidewall: ok ? `${spec.width_mm}/${spec.aspect_ratio} R${spec.rim_inches}` : undefined }))
+        const size = spec.width_mm ? `${spec.width_mm}/${spec.aspect_ratio ?? '?'} R${spec.rim_inches ?? '?'}` : spec.brand ?? ''
+        setNote((n) => ({ ...n, sidewall: ok ? size || undefined : undefined }))
         vibrate(ok ? 'success' : 'warning')
         say(ok ? 'sidewall_ok' : 'sidewall_bad')
       } catch (e) {
