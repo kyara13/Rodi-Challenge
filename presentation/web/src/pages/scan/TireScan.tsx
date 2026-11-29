@@ -65,12 +65,13 @@ export default function TireScan() {
     setBurst(steps)
   }
 
-  // Al entrar en una rueda sin hacer, la cámara se abre sola con las 4 fotos seguidas
+  // Al entrar en una rueda sin hacer, la cámara se abre sola SOLO para el flanco. La moneda es aparte:
+  // el mecánico vuelve a la ficha y decide si mide las ranuras (cada una con su botón).
   useEffect(() => {
     if (!position || autoOpened.current === position) return
     autoOpened.current = position
     const t0 = draft.tires[position as TirePosition]
-    if (t0 && !t0.sidewall && !t0.code && Object.keys(t0.grooves).length === 0) openBurst(missingSteps())
+    if (t0 && !t0.sidewall && !t0.code && Object.keys(t0.grooves).length === 0) openBurst(missingSteps().slice(0, 1))
   }, [position])
 
   // Rueda terminada: decirlo y a cuál ir después (solo al pasar de "falta algo" a "hecha")
@@ -166,10 +167,10 @@ export default function TireScan() {
       {missingSteps().length > 0 && (
         <button
           type="button"
-          onClick={() => openBurst(missingSteps())}
+          onClick={() => openBurst(missingSteps().slice(0, 1))}
           className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-rodi-dark text-[17px] font-bold text-white"
         >
-          <Camera size={22} /> {t('scan.takeAll', { count: missingSteps().length })}
+          <Camera size={22} /> {t('scan.takeAll', { count: 1 })}
         </button>
       )}
       {anyBusy && !burst && (
