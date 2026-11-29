@@ -45,13 +45,9 @@ def test_flags_and_brand():
     assert s.brand == "Continental" and s.extra_load and s.winter and s.runflat
 
 
-def test_bom_is_ignored(tmp_path):
-    from grade import run
-    src = tmp_path / "bom.txt"
-    src.write_bytes("\ufeff205/55 R16 91V 3423\n".encode("utf-8"))
-    run(1, src, tmp_path / "o", use_vlm=False)
-    rec = json.loads((tmp_path / "o" / "line_001.json").read_text(encoding="utf-8"))
-    assert rec["input"] == "205/55 R16 91V 3423" and rec["result"]["width_mm"] == 205
+def test_bom_is_ignored():
+    s = decode_tyre_text("\ufeff205/55 R16 91V 3423\n", today=TODAY)
+    assert s.width_mm == 205 and s.load_kg == 615
 
 
 def test_future_dot_rejected():
@@ -195,19 +191,12 @@ def test_report_handles_missing_data():
 
 # ---------- grade.py ----------
 
-def test_grade_level1_and_4(tmp_path):
-    from grade import run
-    src = tmp_path / "in.txt"
-    src.write_text("205/55 R16 91V 3423\n\nnonsense\n", encoding="utf-8")
-    ok, failed = run(1, src, tmp_path / "o1", use_vlm=False)
-    assert (ok, failed) == (2, 0)
-    rec = json.loads((tmp_path / "o1" / "line_001.json").read_text(encoding="utf-8"))
-    assert rec["result"]["load_kg"] == 615 and rec["error"] is None
-
-    tyres = tmp_path / "car.json"
-    tyres.write_text(json.dumps({"plate": "1543 LBN", "tyres": [t.model_dump() for t in deck_example()]}))
-    ok, failed = run(4, tyres, tmp_path / "o4", use_vlm=False)
-    assert ok == 1 and (tmp_path / "o4" / "car.html").exists()
+def test_grades_rejects_non_image_files(tmp_path):
+    from grades import run
+    txt = tmp_path / "in.txt"
+    txt.write_text("205/55 R16 91V 3423\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="exclusively accept image files"):
+        run(1, txt, tmp_path / "o1", use_vlm=False)
 
 
 def test_grade_level3_grouping(tmp_path):

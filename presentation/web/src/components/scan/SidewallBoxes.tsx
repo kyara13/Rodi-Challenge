@@ -56,18 +56,19 @@ export default function SidewallBoxes({ spec, onChange }: { spec: Sidewall | nul
     } as Sidewall)
   }
 
-  const box = (key: keyof Fields, label: string, opts: { mode?: 'numeric' | 'text'; w?: string; ph?: string; max?: number } = {}) => (
+  const box = (key: keyof Fields, label: string, opts: { mode?: 'numeric' | 'text'; w?: string; max?: number } = {}) => (
     <label className={`flex flex-col gap-1 ${opts.w ?? ''}`}>
       <span className="text-[11px] font-bold tracking-wide text-[#5E5F63] uppercase">{label}</span>
       <input
         value={f[key]}
         inputMode={opts.mode ?? 'numeric'}
         maxLength={opts.max}
-        placeholder={opts.ph}
+        placeholder="–"
         onChange={(e) => setF({ ...f, [key]: e.target.value })}
         onBlur={() => commit(f)}
         className={`h-11 w-full rounded-lg border-[1.5px] bg-white px-2 text-center text-lg font-extrabold text-rodi-dark outline-none focus:border-rodi-dark ${
           key === 'dot' ? (dotError ? 'border-[#C92A2A] bg-[#FDE2E2]' : 'border-[#E0A100] bg-[#FFF8D6]') : 'border-[#C9CACD]'
+        } ${f[key] === '' ? 'border-dashed placeholder:text-[#C9CACD]' : ''
         }`}
       />
     </label>
@@ -76,17 +77,17 @@ export default function SidewallBoxes({ spec, onChange }: { spec: Sidewall | nul
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-4 gap-2">
-        {box('width', t('tyre.width'), { ph: '205', max: 3 })}
-        {box('aspect', t('tyre.aspect'), { ph: '55', max: 2 })}
-        {box('construction', t('tyre.construction'), { mode: 'text', ph: 'R', max: 2 })}
-        {box('rim', t('tyre.rim'), { ph: '16', max: 2 })}
-        {box('load', t('tyre.load'), { ph: '91', max: 3 })}
-        {box('speed', t('tyre.speed'), { mode: 'text', ph: 'V', max: 2 })}
-        {box('dot', t('tyre.dot'), { ph: '3423', max: 4, w: 'col-span-2' })}
+        {box('width', t('tyre.width'), { max: 3 })}
+        {box('aspect', t('tyre.aspect'), { max: 2 })}
+        {box('construction', t('tyre.construction'), { mode: 'text', max: 2 })}
+        {box('rim', t('tyre.rim'), { max: 2 })}
+        {box('load', t('tyre.load'), { max: 3 })}
+        {box('speed', t('tyre.speed'), { mode: 'text', max: 2 })}
+        {box('dot', t('tyre.dot'), { max: 4, w: 'col-span-2' })}
       </div>
       <div className="grid grid-cols-2 gap-2">
-        {box('brand', t('tyre.brand'), { mode: 'text', ph: 'Michelin' })}
-        {box('model', t('tyre.model'), { mode: 'text', ph: 'Primacy 4' })}
+        {box('brand', t('tyre.brand'), { mode: 'text' })}
+        {box('model', t('tyre.model'), { mode: 'text' })}
       </div>
       <dl className="grid grid-cols-3 gap-2 text-center text-[13px]">
         <div className="rounded-lg bg-[#F4F4F2] p-2">
@@ -102,6 +103,11 @@ export default function SidewallBoxes({ spec, onChange }: { spec: Sidewall | nul
           <dd className="font-extrabold">{spec?.dot ? t('tyre.weekYear', { w: spec.dot.week, y: spec.dot.year, a: spec.dot.age_years }) : '—'}</dd>
         </div>
       </dl>
+      {spec?.image && !spec.width_mm && (
+        <p className="rounded-lg bg-[#FFF8D6] p-2 text-[13px] font-bold text-[#7A5B00]">
+          ⚠ {t('tyre.notRead', { defaultValue: 'No se ha podido leer la medida en la foto. Acércate al texto del flanco (medida y DOT), con luz de lado, y repite la foto; o escríbela a mano.' })}
+        </p>
+      )}
       <p className="text-[12px] text-[#5E5F63]">{dotError ? t('tyre.dotInvalid') : t('tyre.dotHelp')}</p>
       {spec?.notes?.map((n) => <p key={n} className="text-[12px] text-[#7A5B00]">⚠ {n}</p>)}
     </div>

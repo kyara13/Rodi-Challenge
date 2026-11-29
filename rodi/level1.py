@@ -91,6 +91,18 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
 
     # DOT date: last 4-digit group after "DOT", otherwise the last valid 4-digit group
     dot = DOT_RE.search(t)
+    if dot:
+        # Capture clean DOT code token group (up to ~4 tokens after DOT)
+        dot_tail = dot.group(1).strip()
+        dot_tokens = []
+        for tok in dot_tail.split():
+            if tok in {"OUTSIDE", "INSIDE", "EXTERIOR", "INTERIOR", "RADIAL", "TUBELESS", "EXTRA", "LOAD", "XL", "MADE"}:
+                break
+            if len(dot_tokens) >= 4:
+                break
+            dot_tokens.append(tok)
+        if dot_tokens:
+            spec.dot_code = "DOT " + " ".join(dot_tokens)
     search_zone = dot.group(1) if dot else before + " " + rest
     candidates = [c for c in FOUR_DIGITS_RE.findall(search_zone) if _valid_dot(c, today)]
     if candidates:
@@ -100,6 +112,14 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
         spec.age_status = "sustituir" if spec.age_years >= 10 else "revisar" if spec.age_years >= 6 else "ok"
     elif dot and THREE_DIGITS_RE.search(dot.group(1)):
         spec.notes.append("DOT de 3 dígitos: neumático fabricado antes del año 2000")
+    elif spec.dot_code:
+        spec.notes.append("Código DOT leído sin óvalo de 4 dígitos (semana/año suele ir estampado en el otro flanco)")
+
+    # Mounting side (asymmetric tyres)
+    if re.search(r"\b(OUTSIDE|EXTERIOR)\b", t):
+        spec.mounting_side = "OUTSIDE"
+    elif re.search(r"\b(INSIDE|INTERIOR)\b", t):
+        spec.mounting_side = "INSIDE"
 
     # Flags
     spec.extra_load = bool(re.search(r"\bXL\b|\bEXTRA LOAD\b|\bREINF(ORCED)?\b", t)) or None
@@ -113,7 +133,8 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
             spec.brand = b
             break
 
-    core = [spec.width_mm, spec.aspect_ratio, spec.rim_in, spec.load_index, spec.speed_symbol, spec.dot_year]
+    dot_present = spec.dot_year if spec.dot_year is not None else (spec.dot_code if spec.mounting_side == "INSIDE" else None)
+    core = [spec.width_mm, spec.aspect_ratio, spec.rim_in, spec.load_index, spec.speed_symbol, dot_present]
     spec.confidence = round(sum(v is not None for v in core) / len(core), 2)
     return spec
 

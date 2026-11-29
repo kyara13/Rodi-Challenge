@@ -358,6 +358,7 @@
     "made": "Fabricado",
     "weekYear": "S{{w}}/{{y}} · {{a}} años",
     "dotHelp": "DOT: las 4 últimas cifras del código. Las 2 primeras son la semana y las 2 últimas el año (3423 = semana 34 de 2023). Con 3 cifras es anterior al 2000.",
+    "notRead": "No se ha podido leer la medida en la foto. Acércate al texto del flanco (medida y DOT), con luz de lado, y repite la foto; o escríbela a mano.",
     "dotInvalid": "DOT no válido: deben ser 4 cifras y la semana entre 01 y 53 (ej. 3423)."
   },
   "zones": {

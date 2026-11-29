@@ -11,7 +11,7 @@
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core'
 import { SpeechRecognition } from '@capgo/capacitor-speech-recognition'
 import i18n from '../i18n'
-import { isSpeaking } from './voice'
+import { isSpeaking, setVoiceHooks } from './voice'
 
 export type VoiceCommand = 'capture' | 'repeat' | 'next'
 
@@ -72,6 +72,7 @@ export async function startVoiceCommands(onCommand: (c: VoiceCommand) => void, o
   const stop = () => {
     if (stopped) return
     stopped = true
+    setVoiceHooks({})
     onListening(false)
     handles.forEach((h) => h.remove())
     SpeechRecognition.setPTTState({ held: false }).catch(() => undefined)
@@ -114,15 +115,38 @@ export async function startVoiceCommands(onCommand: (c: VoiceCommand) => void, o
       }),
     )
 
-    await SpeechRecognition.setPTTState({ held: true, mute: true })
-    await SpeechRecognition.start({
-      language: LOCALES[(i18n.language || 'es').slice(0, 2)] ?? 'es-ES',
-      partialResults: true,
-      maxResults: 3,
-      popup: false,
-      continuousPTT: true, // sigue escuchando entre silencios mientras la cámara esté abierta
-      muteRecognizerBeep: true,
+    const listen = async () => {
+      await SpeechRecognition.setPTTState({ held: true, mute: true })
+      await SpeechRecognition.start({
+        language: LOCALES[(i18n.language || 'es').slice(0, 2)] ?? 'es-ES',
+        partialResults: true,
+        maxResults: 3,
+        popup: false,
+        continuousPTT: true, // sigue escuchando entre silencios mientras la cámara esté abierta
+        muteRecognizerBeep: true,
+      })
+    }
+    // Mientras la app habla, el micrófono se para (si no, Android no deja oír la voz) y luego vuelve
+    let paused = false
+    setVoiceHooks({
+      before: async () => {
+        if (stopped || paused) return
+        paused = true
+        await SpeechRecognition.setPTTState({ held: false }).catch(() => undefined)
+        await SpeechRecognition.stop().catch(() => undefined)
+      },
+      after: () => {
+        if (stopped || !paused) return
+        paused = false
+        window.setTimeout(() => {
+          if (!stopped && !paused) listen().catch(() => undefined)
+        }, AFTER_VOICE_MS)
+      },
     })
+    // Al abrir la cámara la app dice la primera instrucción: empezar a escuchar cuando acabe
+    while (isSpeaking() && !stopped) await new Promise((r) => window.setTimeout(r, 200))
+    if (stopped) return stop
+    if (!paused) await listen()
     onListening(true)
   } catch {
     stop()

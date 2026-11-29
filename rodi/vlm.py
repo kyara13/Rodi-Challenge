@@ -106,9 +106,9 @@ def _gemini_client():
     if _CLIENT is None:
         from google import genai
 
-        key = os.getenv("GEMINI_API_KEY")
-        if not key:
-            raise VLMError("GEMINI_API_KEY not set")
+        key = (os.getenv("GEMINI_API_KEY") or "").strip()
+        if not key or key in {"PASTE_KEY_HERE", "YOUR_GEMINI_KEY", "YOUR_API_KEY"}:
+            raise VLMError("GEMINI_API_KEY not set (put your real AIza... key in .env)")
         from google.genai import types
 
         timeout_ms = int(os.getenv("VLM_TIMEOUT_S", "150")) * 1000
@@ -158,6 +158,8 @@ def ask_images(prompt: str, images: list, schema: type[BaseModel] | None = None,
         except VLMError:
             raise
         except Exception as e:  # network, rate limit, bad JSON: retry
+            if "API_KEY_INVALID" in str(e) or "API key not valid" in str(e):
+                raise VLMError("Invalid GEMINI_API_KEY in .env (replace with a valid AIza... key)") from e
             last_err = e
             wait = _rate_limit_wait(e)
             if wait:

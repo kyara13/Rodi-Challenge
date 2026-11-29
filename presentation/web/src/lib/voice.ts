@@ -12,6 +12,17 @@ const MAX_QUEUE = 4 // si el mecánico va muy rápido, se descartan las frases m
 
 let queue: string[] = []
 let current: HTMLAudioElement | null = null
+let busy = false // hay una tanda de frases en marcha
+
+/**
+ * Ganchos para el control por voz: mientras el micrófono escucha, Android le da el audio y la app
+ * no se oye. Antes de hablar se para el micrófono (before) y al terminar vuelve a escuchar (after).
+ */
+type VoiceHooks = { before?: () => Promise<void>; after?: () => void }
+let hooks: VoiceHooks = {}
+export function setVoiceHooks(h: VoiceHooks) {
+  hooks = h
+}
 
 function lang(): string {
   const l = (i18n.language || 'es').slice(0, 2)
@@ -22,6 +33,8 @@ function playNext() {
   const key = queue.shift()
   if (!key) {
     current = null
+    busy = false
+    hooks.after?.()
     return
   }
   const audio = new Audio(`${import.meta.env.BASE_URL}voice/${lang()}/${key}.mp3`)
@@ -44,7 +57,13 @@ export function say(...keys: string[]) {
   lastAt = now
   queue.push(...keys)
   if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE)
-  if (!current) playNext()
+  if (!busy) {
+    busy = true
+    // Como mucho 700 ms esperando al micrófono: la voz nunca se queda bloqueada
+    Promise.race([Promise.resolve(hooks.before?.()), new Promise((r) => window.setTimeout(r, 700))])
+      .catch(() => undefined)
+      .finally(playNext)
+  }
 }
 
 /** Para la voz y vacía la cola (al salir de la pantalla, por ejemplo). */
@@ -52,6 +71,10 @@ export function stopVoice() {
   queue = []
   current?.pause()
   current = null
+  if (busy) {
+    busy = false
+    hooks.after?.()
+  }
 }
 
 /** "cinco coma dos milímetros" (0,0 a 10,0 mm, redondeado a una décima). */
@@ -67,5 +90,5 @@ export function sayDamageCount(n: number) {
 
 /** ¿Está sonando ahora una frase de la app? (el control por voz no escucha mientras tanto) */
 export function isSpeaking() {
-  return current !== null
+  return busy
 }

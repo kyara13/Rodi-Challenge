@@ -767,7 +767,8 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
     if guided:
         candidates = [c for c in candidates if in_guide(c["cx"], c["cy"], w_a, h_a)][:8]
     else:
-        candidates = candidates[:1]  # no guide: only the detector's best circle, strict colour check
+        top_cands = [c for c in candidates[:3] if c["score"] >= 95.0]
+        candidates = top_cands if top_cands else candidates[:1]
     anchor_geom = None
     for coarse in candidates:
         geom = refine_coin_geometry(coarse["cx"], coarse["cy"], coarse["r_in"], coarse["r_out"], anchor_gray, anchor_lab)

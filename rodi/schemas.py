@@ -28,11 +28,13 @@ class TyreSpec(BaseModel):
     load_kg: int | None = None
     speed_symbol: str | None = None
     max_speed_kmh: int | None = None
+    dot_code: str | None = None  # full printed DOT string, e.g. "DOT 1UA BEFD11" or "DOT 4B2X 3423"
     dot_week: int | None = None
     dot_year: int | None = None
     age_years: float | None = None
     brand: str | None = None
     model: str | None = None
+    mounting_side: str | None = None  # "OUTSIDE" or "INSIDE" on asymmetric tyres
     extra_load: bool | None = None  # XL / Reinforced
     winter: bool | None = None  # M+S or 3PMSF
     runflat: bool | None = None
