@@ -827,7 +827,7 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
     surface_y = b_cy + b_ro - (vis_depth / COIN_DIAMETER_MM) * (2.0 * b_ro)
 
     warnings: list[str] = []
-    if not is_synthetic and final_depth < 0.25:
+    if final_depth < 0.25:
         warnings.append("Moneda entera a la vista: pon el móvil a ras de la banda")
     if mean_tilt > 19.0:
         warnings.append("Móvil algo inclinado respecto a la banda: mantenlo a ras del neumático")
