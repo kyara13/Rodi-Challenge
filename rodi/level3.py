@@ -36,8 +36,16 @@ The photos are, in order: {{order}}.
 Estimate the groove depth in mm at the inner, centre and outer zones. Use null for a zone you cannot see.
 Be precise to 0.5 mm."""
 
+GROOVE_VLM_PROMPT = (
+    VLM_PROMPT
+    + "\nIMPORTANT: If NO coin is clearly visible standing inside a tire groove in the photo, "
+    "set coin_present to false and you MUST return null for all depth fields — "
+    "never guess tread depth from bare rubber without a coin!"
+)
+
 
 class VLMDepth(BaseModel):
+    coin_present: bool = False
     inner_mm: float | None = None
     center_mm: float | None = None
     outer_mm: float | None = None
@@ -99,26 +107,23 @@ def read_groove_sequence(paths: list[str], debug_path: str | None = None) -> Rea
         return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
     try:
         bgr = read_image(primary)
-        coins = find_coin_shape(bgr) or find_coins(bgr)
+        color_coins = find_coins(bgr)
+        if COIN == "1eur":
+            color_ok = any(c.confidence >= 0.55 for c in color_coins)
+            coins = (find_coin_shape(bgr) or color_coins) if color_ok else []
+        else:
+            coins = find_coin_shape(bgr) or color_coins
     except Exception:
         coins = []
     if coins:
         best = max(coins, key=lambda c: c.confidence)
-        if debug_path:
-            try:
-                draw_debug(bgr, [best], debug_path)
-            except Exception:
-                pass
-        return Reading(depth_mm=best.depth_mm, confidence=best.confidence, method="hough")
-    if ens is not None:
-        return Reading(
-            depth_mm=float(ens.depth_mm),
-            confidence=float(ens.confidence),
-            method="ring",
-            warnings=list(ens.warnings),
-        )
-    if ring is not None:
-        return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
+        if best.confidence >= 0.55:
+            if debug_path:
+                try:
+                    draw_debug(bgr, [best], debug_path)
+                except Exception:
+                    pass
+            return Reading(depth_mm=best.depth_mm, confidence=best.confidence, method="hough")
     return None
 
 
@@ -201,7 +206,8 @@ def measure_tread(image_paths: list[str], use_vlm: bool = True, debug_dir: str |
         notes.append("centro interpolado")
 
     method = "mixed" if len(methods) > 1 else (methods.pop() if methods else "none")
-    conf = sum(confs) / 3 if confs else 0.0
+    denom = max(1, len(assign_zones(image_paths))) if len(image_paths) > 1 else 3
+    conf = sum(confs) / denom if confs else 0.0
     return TreadDepth(**{z: _clip(v) for z, v in zones.items()}, method=method,
                       confidence=round(min(conf, 1.0), 2), notes=notes)
 
@@ -219,8 +225,12 @@ def measure_groove_sequence(
         return None, "none", []
     try:
         est = vlm.ask_images(
-            VLM_PROMPT.format(order="photo 1: one groove (report it as center)"), [paths[0]], schema=VLMDepth
+            GROOVE_VLM_PROMPT.format(order="photo 1: one groove (report it as center)"),
+            [paths[0]],
+            schema=VLMDepth,
         )
+        if est.get("coin_present") is False:
+            return None, "none", []
         v = est.get("center_mm")
         return ((_clip(v), "vlm", []) if v is not None else (None, "none", []))
     except Exception:

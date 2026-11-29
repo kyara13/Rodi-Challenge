@@ -56,8 +56,8 @@
   {% for t in r.tyres %}
   <tr>
     <td>{{ names[t.position] }}</td>
-    <td>{% if t.spec and t.spec.width_mm %}{{ t.spec.width_mm }}/{{ t.spec.aspect_ratio }} R{{ t.spec.rim_in }} {{ t.spec.load_index or "" }}{{ t.spec.speed_symbol or "" }}{% if t.spec.brand %}<br><small>{{ t.spec.brand }} {{ t.spec.model or "" }}</small>{% endif %}{% else %}-{% endif %}</td>
-    <td>{% if t.spec and t.spec.dot_year %}{{ "%02d"|format(t.spec.dot_week) }}/{{ t.spec.dot_year }}<br><small>{{ fmt(t.spec.age_years) }} años</small>{% else %}-{% endif %}</td>
+    <td>{% if t.spec and t.spec.width_mm and t.spec.aspect_ratio is not none and t.spec.rim_in is not none %}{{ t.spec.width_mm }}/{{ t.spec.aspect_ratio }} R{{ t.spec.rim_in }} {{ t.spec.load_index or "" }}{{ t.spec.speed_symbol or "" }}{% if t.spec.brand %}<br><small>{{ t.spec.brand }} {{ t.spec.model or "" }}</small>{% endif %}{% elif t.spec and t.spec.brand %}{{ t.spec.brand }} {{ t.spec.model or "" }}{% else %}-{% endif %}</td>
+    <td>{% if t.spec and t.spec.dot_year %}{% if t.spec.dot_week is not none %}{{ "%02d"|format(t.spec.dot_week) }}/{% endif %}{{ t.spec.dot_year }}{% if t.spec.age_years is not none %}<br><small>{{ fmt(t.spec.age_years) }} años</small>{% endif %}{% else %}-{% endif %}</td>
     <td>{% if t.tread %}{{ fmt(t.tread.inner_mm) }} / {{ fmt(t.tread.center_mm) }} / {{ fmt(t.tread.outer_mm) }} mm{% if t.wear_pattern %}<br><small>{{ t.wear_pattern }}</small>{% endif %}{% else %}-{% endif %}</td>
     <td>{% if t.status %}<span class="dot {{ t.status }}"></span>{{ labels[t.status] }}{% if t.remaining_km_estimate is not none and t.status != "ilegal" %}<br><small>≈ {{ "{:,}".format(t.remaining_km_estimate).replace(",", ".") }} km hasta 1,6 mm*</small>{% endif %}{% else %}-{% endif %}</td>
   </tr>

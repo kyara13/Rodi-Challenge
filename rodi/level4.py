@@ -4,6 +4,7 @@ from datetime import datetime
 from rodi.schemas import POSITION_NAMES, TreadDepth, TyreReport, TyreResult, TyreSpec
 
 LEGAL_MIN_MM = 1.6
+WEAR_TOLERANCE_MM = 0.8
 # Rule of thumb used only for an approximate estimate (8 mm new -> 1.6 mm in ~40,000 km)
 KM_PER_MM = 6000
 
@@ -28,21 +29,24 @@ def wear_pattern(t: TreadDepth | None) -> str | None:
     if t is None or t.inner_mm is None or t.outer_mm is None:
         return None
     i, c, o = t.inner_mm, t.center_mm, t.outer_mm
-    if c is None:
-        if abs(i - o) > 1.0:
-            return (
-                "Desgaste interior (revisar alineación / caída)"
-                if i < o
-                else "Desgaste exterior (revisar alineación / caída)"
-            )
-        return "Desgaste uniforme"
-    if abs(i - o) > 1.0:
-        side = "interior" if i < o else "exterior"
-        return f"Desgaste en el lado {side}: posible problema de alineación (caída o convergencia)"
-    if c < min(i, o) - 0.8:
-        return "Desgaste en el centro: posible presión de inflado demasiado alta"
-    if c > max(i, o) + 0.8:
-        return "Desgaste en ambos hombros: posible presión de inflado demasiado baja"
+    if o - i > WEAR_TOLERANCE_MM:
+        return (
+            "Desgaste interior (revisar alineación / caída)"
+            if c is None
+            else "Desgaste en el lado interior: posible problema de alineación (caída o convergencia)"
+        )
+    if i - o > WEAR_TOLERANCE_MM:
+        return (
+            "Desgaste exterior (revisar alineación / caída)"
+            if c is None
+            else "Desgaste en el lado exterior: posible problema de alineación (caída o convergencia)"
+        )
+    if c is not None:
+        edges = (i + o) / 2
+        if edges - c > WEAR_TOLERANCE_MM:
+            return "Desgaste en el centro: posible presión de inflado demasiado alta"
+        if c - edges > WEAR_TOLERANCE_MM:
+            return "Desgaste en ambos hombros: posible presión de inflado demasiado baja"
     return "Desgaste uniforme"
 
 

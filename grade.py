@@ -16,11 +16,16 @@ import traceback
 from pathlib import Path
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic"}
+VIDEO_EXT = {".mp4", ".mov", ".webm", ".m4v"}
 ZONE_ORDER = [("inner", "int"), ("center", "centre", "centro", "cen", "mid"), ("outer", "ext")]
 
 
 def images_in(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXT)
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXT)
+
+
+def videos_in(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXT)
 
 
 def zone_key(p: Path):
@@ -56,7 +61,10 @@ def tyre_name(p: Path) -> str:
 
 def level3_items(inp: Path):
     """One tyre per subfolder, plus loose images grouped by name without the zone word
-    (tyre_01_inner.jpg + tyre_01_outer.jpg -> tyre_01)."""
+    (tyre_01_inner.jpg + tyre_01_outer.jpg -> tyre_01), or a single image file."""
+    if inp.is_file():
+        yield inp.stem, [inp]
+        return
     for d in sorted(d for d in inp.iterdir() if d.is_dir()):
         photos = images_in(d)
         if photos:
@@ -84,7 +92,7 @@ def run(level: int, inp: Path, out: Path, use_vlm: bool) -> tuple[int, int]:
     elif level == 5:
         from rodi.level5 import inspect_video
         from rodi.render import checkin_html
-        videos = sorted(inp.glob("*.mp4")) if inp.is_dir() else [inp]
+        videos = videos_in(inp) if inp.is_dir() else [inp]
 
         def run_video(v):
             c = inspect_video(str(v), str(out / f"{v.stem}_frames"))
@@ -95,11 +103,18 @@ def run(level: int, inp: Path, out: Path, use_vlm: bool) -> tuple[int, int]:
         from rodi.level4 import build_report
         from rodi.render import report_html
         from rodi.schemas import TyreResult
-        data = json.loads(inp.read_text(encoding="utf-8-sig"))
-        tyres = [TyreResult.model_validate(t) for t in data["tyres"]]
-        report = build_report(tyres)
-        (out / f"{inp.stem}.html").write_text(report_html(report, plate=data.get("plate")), encoding="utf-8")
-        items = [(inp.stem, lambda r=report: r, inp.name)]
+        json_files = sorted(p for p in inp.iterdir() if p.is_file() and p.suffix.lower() == ".json") if inp.is_dir() else [inp]
+
+        def run_report(jf: Path):
+            data = json.loads(jf.read_text(encoding="utf-8-sig"))
+            raw_tyres = data["tyres"] if isinstance(data, dict) and "tyres" in data else data
+            plate = data.get("plate") if isinstance(data, dict) else None
+            tyres = [TyreResult.model_validate(t) for t in raw_tyres]
+            report = build_report(tyres)
+            (out / f"{jf.stem}.html").write_text(report_html(report, plate=plate), encoding="utf-8")
+            return report
+
+        items = ((jf.stem, lambda jf=jf: run_report(jf), jf.name) for jf in json_files)
     else:
         raise SystemExit(f"level {level} not supported here")
 

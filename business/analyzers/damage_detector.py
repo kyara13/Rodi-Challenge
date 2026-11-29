@@ -55,11 +55,13 @@ def to_rodi(d: Damage) -> RodiDamage:
 
 
 def detect(video_path: Path) -> tuple[list[Damage], VehicleCheckin]:
-    out_dir = Path(video_path).parent / "frames"
+    video_path = Path(video_path)
+    out_dir = video_path.parent / "frames"
     out_dir.mkdir(parents=True, exist_ok=True)
-    video, note = video_prep.prepare(Path(video_path))
-    # Light copy for the whole-video call, original video for the frames (small scratches stay sharp)
-    checkin = level5.inspect_video(str(video), out_dir, frames_video=str(video_path))
+    video, note = video_prep.prepare(video_path)
+    frames_src = video if video_path.suffix.lower() in {".webm", ".mov"} else video_path
+    # Light copy for the whole-video call; transcoded MP4 for WebM/MOV frames, original MP4 otherwise
+    checkin = level5.inspect_video(str(video), out_dir, frames_video=str(frames_src))
     if note:
         checkin.notes.insert(0, note)
     return [to_damage(d) for d in checkin.damages], checkin

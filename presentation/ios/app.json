@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Rodi Vision",
+    "slug": "rodi-vision",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#232427"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rodi.vision",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Rodi Vision usa la cámara para leer la matrícula, el flanco del neumático, el dibujo con moneda de 1 € y el vídeo 360°.",
+        "NSPhotoLibraryUsageDescription": "Rodi Vision permite elegir fotos y vídeos 360° desde tu fototeca.",
+        "NSMicrophoneUsageDescription": "Rodi Vision permite grabar el vídeo 360° del vehículo."
+      }
+    },
+    "plugins": [
+      "expo-audio",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Rodi Vision usa la cámara para escanear matrícula, neumáticos y moneda de 1 €."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Rodi Vision permite subir fotos o vídeos 360° de la galería."
+        }
+      ]
+    ]
+  }
+}

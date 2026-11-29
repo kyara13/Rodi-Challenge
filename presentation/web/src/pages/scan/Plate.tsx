@@ -7,11 +7,13 @@ import type { Language, PlateState } from '../../api/types'
 import CameraView from '../../components/CameraView'
 import Notice, { makeNotice, type NoticeData } from '../../components/scan/Notice'
 import ScanHeader from '../../components/scan/ScanHeader'
-import { useScan } from '../../store/scan'
+import { emptyDraft, useScan } from '../../store/scan'
 
 const CLIENT_LANGUAGES: Language[] = ['fr', 'es', 'ca', 'pt', 'en']
 
 const field = 'h-12 w-full rounded-xl border-[1.5px] border-[#C9CACD] bg-white px-3 text-base text-rodi-dark outline-none focus:border-rodi-dark'
+
+const normPlate = (p: string) => p.replace(/[\s-]/g, '').toUpperCase()
 
 /**
  * Paso 1: la cámara se abre sola para leer la matrícula.
@@ -23,48 +25,134 @@ export default function Plate() {
   const { draft, update, startClock } = useScan()
   const [camera, setCamera] = useState(() => !draft.plate)
   const [reading, setReading] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [notice, setNotice] = useState<NoticeData | null>(null)
   const closeNotice = useCallback(() => setNotice(null), [])
   const plateInput = useRef<HTMLInputElement>(null)
-  const clean = draft.plate.replace(/[\s-]/g, '').toUpperCase()
+  const clean = normPlate(draft.plate)
   const valid = clean.length >= 4
   const [plateState, setPlateState] = useState<PlateState | null>(null)
+  const plateStateForRef = useRef<string | null>(null)
+  const vehiclePlateRef = useRef<string>(clean)
+  const touchedRef = useRef({ brand: false, model: false, clientName: false })
   const [forceEntry, setForceEntry] = useState(false)
 
   // ¿Coche nuevo, que vuelve otro día o que está ahora en el taller? (decide entrada o salida)
   useEffect(() => {
     setPlateState(null)
+    plateStateForRef.current = null
     setForceEntry(false)
-    if (clean.length < 6) return
+    if (clean.length < 4) return
+    let cancelled = false
     const id = window.setTimeout(() => {
-      api.plateState(clean).then(setPlateState).catch(() => setPlateState(null))
-    }, 400)
-    return () => window.clearTimeout(id)
+      api
+        .plateState(clean)
+        .then((ps) => {
+          if (cancelled) return
+          plateStateForRef.current = clean
+          setPlateState(ps)
+        })
+        .catch(() => {
+          if (cancelled) return
+          plateStateForRef.current = clean
+          setPlateState(null)
+        })
+    }, 300)
+    return () => {
+      cancelled = true
+      window.clearTimeout(id)
+    }
   }, [clean])
 
   const goesToExit = plateState?.next_step === 'exit' && !forceEntry
   const since = plateState?.active_since ? new Date(plateState.active_since).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''
 
-  function next() {
-    startClock()
-    if (goesToExit && plateState) {
+  function onManualPlateChange(raw: string) {
+    const val = raw.toUpperCase()
+    const nextClean = normPlate(val)
+    if (nextClean === '' && vehiclePlateRef.current !== '') {
+      const fresh = emptyDraft()
+      vehiclePlateRef.current = ''
+      touchedRef.current = { brand: false, model: false, clientName: false }
       update({
+        plate: '',
+        brand: '',
+        model: '',
+        color: '',
+        clientName: '',
+        clientPhone: '',
+        tires: fresh.tires,
+        damages: [],
+        videoNotes: [],
+        mechanicNotes: '',
+        entryId: null,
+        activeSince: null,
+        startedAt: null,
+      })
+      return
+    }
+    update({ plate: val })
+  }
+
+  async function next() {
+    if (!valid || submitting || reading) return
+    startClock()
+
+    let resolved = plateStateForRef.current === clean ? plateState : null
+    if (plateStateForRef.current !== clean) {
+      setSubmitting(true)
+      try {
+        resolved = await api.plateState(clean)
+        plateStateForRef.current = clean
+        setPlateState(resolved)
+      } catch {
+        resolved = null
+        plateStateForRef.current = clean
+      } finally {
+        setSubmitting(false)
+      }
+    }
+
+    const switchedCar = Boolean(vehiclePlateRef.current && vehiclePlateRef.current !== clean)
+    const fresh = switchedCar ? emptyDraft() : null
+    vehiclePlateRef.current = clean
+
+    const nextBrand = (switchedCar && !touchedRef.current.brand ? '' : draft.brand) || resolved?.brand || ''
+    const nextModel = (switchedCar && !touchedRef.current.model ? '' : draft.model) || resolved?.model || ''
+    const nextClient = (switchedCar && !touchedRef.current.clientName ? '' : draft.clientName) || resolved?.client_name || ''
+    const resetPatch = fresh
+      ? {
+          color: '',
+          clientPhone: '',
+          tires: fresh.tires,
+          damages: [],
+          videoNotes: [],
+          mechanicNotes: '',
+          startedAt: Date.now(),
+        }
+      : {}
+
+    const isExit = resolved?.next_step === 'exit' && !forceEntry
+    if (isExit && resolved) {
+      update({
+        ...resetPatch,
         kind: 'exit',
-        entryId: plateState.active_entry_id,
-        activeSince: plateState.active_since,
-        brand: draft.brand || plateState.brand || '',
-        model: draft.model || plateState.model || '',
-        clientName: draft.clientName || plateState.client_name || '',
+        entryId: resolved.active_entry_id,
+        activeSince: resolved.active_since,
+        brand: nextBrand,
+        model: nextModel,
+        clientName: nextClient,
       })
       navigate('/scan/video')
     } else {
       update({
+        ...resetPatch,
         kind: 'entry',
         entryId: null,
         activeSince: null,
-        brand: draft.brand || plateState?.brand || '',
-        model: draft.model || plateState?.model || '',
-        clientName: draft.clientName || plateState?.client_name || '',
+        brand: nextBrand,
+        model: nextModel,
+        clientName: nextClient,
       })
       navigate('/scan/tires')
     }
@@ -85,11 +173,35 @@ export default function Plate() {
         setNotice(makeNotice('error', t('scan.plateNotRead')))
         return
       }
-      update({
-        plate: r.plate,
-        brand: draft.brand || r.brand || '',
-        model: draft.model || r.model || '',
-      })
+      const nextClean = normPlate(r.plate)
+      const switchedCar = Boolean(vehiclePlateRef.current && vehiclePlateRef.current !== nextClean)
+      vehiclePlateRef.current = nextClean
+      if (switchedCar) {
+        const fresh = emptyDraft()
+        touchedRef.current = { brand: false, model: false, clientName: false }
+        update({
+          plate: r.plate,
+          brand: r.brand || '',
+          model: r.model || '',
+          color: r.color ?? '',
+          clientName: '',
+          clientPhone: '',
+          tires: fresh.tires,
+          damages: [],
+          videoNotes: [],
+          mechanicNotes: '',
+          entryId: null,
+          activeSince: null,
+          startedAt: Date.now(),
+        })
+      } else {
+        update({
+          plate: r.plate,
+          brand: draft.brand || r.brand || '',
+          model: draft.model || r.model || '',
+          color: r.color ?? draft.color,
+        })
+      }
       setNotice(
         r.confidence >= 0.7
           ? makeNotice('success', t('scan.plateRead', { plate: r.plate }))
@@ -131,7 +243,7 @@ export default function Plate() {
         <input
           ref={plateInput}
           value={draft.plate}
-          onChange={(e) => update({ plate: e.target.value.toUpperCase() })}
+          onChange={(e) => onManualPlateChange(e.target.value)}
           placeholder="1256 MNP"
           autoCapitalize="characters"
           autoComplete="off"
@@ -161,11 +273,27 @@ export default function Plate() {
       <div className="grid grid-cols-2 gap-3">
         <label className="flex flex-col gap-1.5 text-sm font-bold">
           {t('scan.brand')}
-          <input className={field} value={draft.brand} onChange={(e) => update({ brand: e.target.value })} placeholder="Renault" />
+          <input
+            className={field}
+            value={draft.brand}
+            onChange={(e) => {
+              touchedRef.current.brand = true
+              update({ brand: e.target.value })
+            }}
+            placeholder="Renault"
+          />
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-bold">
           {t('scan.model')}
-          <input className={field} value={draft.model} onChange={(e) => update({ model: e.target.value })} placeholder="Clio" />
+          <input
+            className={field}
+            value={draft.model}
+            onChange={(e) => {
+              touchedRef.current.model = true
+              update({ model: e.target.value })
+            }}
+            placeholder="Clio"
+          />
         </label>
       </div>
 
@@ -174,7 +302,15 @@ export default function Plate() {
         <div className="mt-3 flex flex-col gap-3">
           <label className="flex flex-col gap-1.5 text-sm font-bold">
             {t('scan.clientName')}
-            <input className={field} value={draft.clientName} onChange={(e) => update({ clientName: e.target.value })} autoComplete="off" />
+            <input
+              className={field}
+              value={draft.clientName}
+              onChange={(e) => {
+                touchedRef.current.clientName = true
+                update({ clientName: e.target.value })
+              }}
+              autoComplete="off"
+            />
           </label>
           <div className="grid grid-cols-[1fr_110px] gap-3">
             <label className="flex flex-col gap-1.5 text-sm font-bold">
@@ -208,12 +344,13 @@ export default function Plate() {
 
       <button
         type="button"
-        disabled={!valid}
-        onClick={next}
+        disabled={!valid || reading || submitting}
+        onClick={() => void next()}
         className="mt-auto flex h-14 items-center justify-center gap-2 rounded-2xl bg-rodi-yellow text-[17px] font-extrabold text-rodi-dark disabled:opacity-40"
       >
+        {submitting ? <Loader2 size={20} className="animate-spin" /> : null}
         {goesToExit ? t('scan.nextVideo') : t('scan.nextTyres')}
-        <ArrowRight size={20} strokeWidth={2.6} />
+        {!submitting && <ArrowRight size={20} strokeWidth={2.6} />}
       </button>
 
       {camera && (

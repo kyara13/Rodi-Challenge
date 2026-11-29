@@ -20,8 +20,9 @@ venv/
 models/*.pt
 models/*.onnx
 
-# Frontend
+# Frontend & Native iOS (Expo)
 node_modules/
+.expo/
 dist/
 dev-dist/
 

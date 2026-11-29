@@ -32,9 +32,9 @@
       {% for t in i.tires %}
       <tr style="border-top:1px solid #EDEDEA">
         <td style="padding:10px 0;font-weight:700">{{ positions[t.position] }}</td>
-        <td style="padding:10px 0">{% if t.tread %}{{ mm(t.tread.depth_mm.inner) }} / {{ mm(t.tread.depth_mm.center) }} / {{ mm(t.tread.depth_mm.outer) }} mm{% else %}—{% endif %}</td>
-        <td style="padding:10px 0;color:#5E5F63">{% if t.sidewall and t.sidewall.width_mm %}{{ t.sidewall.width_mm }}/{{ t.sidewall.aspect_ratio }} R{{ t.sidewall.rim_inches }}{% endif %}</td>
-        <td style="padding:10px 0;text-align:right"><span style="font-weight:800;font-size:12px;border-radius:8px;padding:3px 8px;background:{{ status_bg[t.status] }};color:{{ status_fg[t.status] }}">{{ status_label(t) }}</span></td>
+        <td style="padding:10px 0">{% if t.tread %}{% if t.tread.depth_mm.center is none %}Int {{ mm(t.tread.depth_mm.inner) }} / Ext {{ mm(t.tread.depth_mm.outer) }} mm{% else %}{{ mm(t.tread.depth_mm.inner) }} / {{ mm(t.tread.depth_mm.center) }} / {{ mm(t.tread.depth_mm.outer) }} mm{% endif %}{% else %}—{% endif %}</td>
+        <td style="padding:10px 0;color:#5E5F63">{% if t.sidewall and t.sidewall.width_mm and t.sidewall.aspect_ratio is not none and t.sidewall.rim_inches is not none %}{{ t.sidewall.width_mm }}/{{ t.sidewall.aspect_ratio }} R{{ t.sidewall.rim_inches }}{% endif %}</td>
+        <td style="padding:10px 0;text-align:right">{% if t.tread is none and t.status == 'ok' %}<span style="font-weight:800;font-size:12px;border-radius:8px;padding:3px 8px;background:#EDEDEA;color:#3F4044">{{ "Flanco leído" if t.sidewall else "Sin medir" }}</span>{% else %}<span style="font-weight:800;font-size:12px;border-radius:8px;padding:3px 8px;background:{{ status_bg[t.status] }};color:{{ status_fg[t.status] }}">{{ status_label(t) }}</span>{% endif %}</td>
       </tr>
       {% if t.wear_explanation and t.wear_explanation != "Desgaste uniforme" %}
       <tr><td colspan="4" style="padding:0 0 10px;font-size:13px;color:#7A5B00">⚠ {{ t.wear_explanation }}</td></tr>

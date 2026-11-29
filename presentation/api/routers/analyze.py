@@ -12,11 +12,11 @@ from business.media import new_folder, save_file, url
 router = APIRouter(prefix="/analyze", tags=["analyze"])
 
 
-def _save(files: list[UploadFile], prefix: str, names: list[str] | None = None) -> list[Path]:
+def _save(files: list[UploadFile], prefix: str, names: list[str] | None = None, default_ext: str = ".jpg") -> list[Path]:
     folder = new_folder(prefix)
     paths = []
     for n, f in enumerate(files):
-        suffix = Path(f.filename or "").suffix.lower() or ".jpg"
+        suffix = Path(f.filename or "").suffix.lower() or default_ext
         name = (names[n] if names and n < len(names) else f"{prefix}_{n + 1}") + suffix
         paths.append(save_file(f.file, folder, name))
     return paths
@@ -83,7 +83,7 @@ class Video360Result(BaseModel):
 @router.post("/video360", response_model=Video360Result)
 def video360(file: UploadFile = File(...)):
     """Nivel 5: vídeo 360° → daños numerados con zona, gravedad, segundo y foto. Tarda 1-3 min."""
-    path = _save([file], "video360", ["video"])[0]
+    path = _save([file], "video360", ["video"], default_ext=".mp4")[0]
     try:
         damages, checkin = damage_detector.detect(path)
     except Exception as e:

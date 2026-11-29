@@ -15,18 +15,18 @@ export default function Layout() {
   const { t } = useTranslation()
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between bg-rodi-dark px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 text-white">
+      <header className="sticky top-0 z-10 flex shrink-0 items-center justify-between bg-rodi-dark pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 text-white">
         <span className="text-lg font-extrabold">
           <span className="text-rodi-yellow">RODI</span> VISION
         </span>
         <LanguageSwitcher />
       </header>
 
-      <main className="flex-1 overflow-y-auto p-4">
+      <main className="flex-1 overflow-y-auto py-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
         <Outlet />
       </main>
 
-      <nav className="grid grid-cols-4 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)]">
+      <nav className="grid shrink-0 grid-cols-4 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         {NAV.map(({ to, icon: Icon, key }) => (
           <NavLink
             key={to}

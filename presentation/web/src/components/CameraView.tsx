@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { say } from '../lib/voice'
+import { say, stopVoice } from '../lib/voice'
 import { vibrate } from '../lib/feedback'
 
 /**
@@ -82,6 +82,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
   const zoomRef = useRef(1)
   const hwZoom = useRef<{ min: number; max: number } | null>(null)
   const hwAppliedRef = useRef(1)
+  const zoomSeqRef = useRef(0)
   const [hwApplied, setHwApplied] = useState(1)
   const pinch = useRef<{ dist: number; zoom: number } | null>(null)
   const lastDarkBuzz = useRef(0)
@@ -141,6 +142,27 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     }
   }, [])
 
+  /** Recorte exacto que muestra <video class="object-cover"> en pantalla + zoom digital activo. */
+  function visibleCrop(video: HTMLVideoElement) {
+    const vw = video.videoWidth
+    const vh = video.videoHeight
+    const cw = video.clientWidth || vw
+    const ch = video.clientHeight || vh
+    let visW: number
+    let visH: number
+    if (vw / vh > cw / ch) {
+      visH = vh
+      visW = vh * (cw / ch)
+    } else {
+      visW = vw
+      visH = vw / (cw / ch)
+    }
+    const dz = Math.max(1, zoomRef.current / hwAppliedRef.current)
+    const sw = visW / dz
+    const sh = visH / dz
+    return { sx: (vw - sw) / 2, sy: (vh - sh) / 2, sw, sh }
+  }
+
   // 2. Comprobar luz y nitidez cada medio segundo con una miniatura
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -154,10 +176,8 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       canvas.height = h
       const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) return
-      const dz = hwZoom.current ? zoomRef.current / hwAppliedRef.current : zoomRef.current
-      const sw = video.videoWidth / dz
-      const sh = video.videoHeight / dz
-      ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, w, h)
+      const { sx, sy, sw, sh } = visibleCrop(video)
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h)
       const { data } = ctx.getImageData(0, 0, w, h)
 
       const gray = new Float32Array(w * h)
@@ -204,10 +224,11 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
         resolve(null)
         return
       }
-      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight))
+      const { sx, sy, sw, sh } = visibleCrop(video)
+      const scale = Math.min(1, maxSide / Math.max(sw, sh))
       const canvas = document.createElement('canvas')
-      canvas.width = Math.max(2, Math.round(video.videoWidth * scale))
-      canvas.height = Math.max(2, Math.round(video.videoHeight * scale))
+      canvas.width = Math.max(2, Math.round(sw * scale))
+      canvas.height = Math.max(2, Math.round(sh * scale))
       const ctx = canvas.getContext('2d')
       if (!ctx) {
         resolve(null)
@@ -215,10 +236,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       }
       ctx.imageSmoothingEnabled = true
       ctx.imageSmoothingQuality = 'high'
-      const dz = hwZoom.current ? zoomRef.current / hwAppliedRef.current : zoomRef.current // zoom digital: se guarda solo el centro que se ve
-      const sw = video.videoWidth / dz
-      const sh = video.videoHeight / dz
-      ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height)
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
 
       canvas.toBlob(
         (blob) => {
@@ -268,15 +286,32 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     setZoom(next)
 
     const track = streamRef.current?.getVideoTracks()[0]
+    const seq = ++zoomSeqRef.current
     if (hw && track) {
       const targetHw = Math.min(hw.max, Math.max(hw.min, next))
-      hwAppliedRef.current = targetHw
-      setHwApplied(targetHw)
-      track.applyConstraints({ advanced: [{ zoom: targetHw } as MediaTrackConstraintSet] }).catch(() => {
-        hwZoom.current = null // el móvil no lo acepta: pasar a zoom digital
+      if (targetHw <= 1.01) {
         hwAppliedRef.current = 1
         setHwApplied(1)
-      })
+      }
+      ;(async () => {
+        try {
+          await track.applyConstraints({ advanced: [{ zoom: targetHw } as MediaTrackConstraintSet] })
+          if (seq !== zoomSeqRef.current) return
+          const actual = (track.getSettings?.() as (MediaTrackSettings & { zoom?: number }) | undefined)?.zoom
+          if (typeof actual === 'number' && actual > 1.01) {
+            hwAppliedRef.current = actual
+            setHwApplied(actual)
+          } else {
+            hwAppliedRef.current = 1
+            setHwApplied(1)
+          }
+        } catch {
+          if (seq !== zoomSeqRef.current) return
+          hwZoom.current = null // el móvil no lo acepta: pasar a zoom digital
+          hwAppliedRef.current = 1
+          setHwApplied(1)
+        }
+      })()
     } else {
       hwAppliedRef.current = 1
       setHwApplied(1)
@@ -308,7 +343,12 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
     if (file) deliver(file)
   }
 
-  const digitalZoom = hwZoom.current ? zoom / hwApplied : zoom
+  const handleClose = () => {
+    stopVoice()
+    onClose()
+  }
+
+  const digitalZoom = Math.max(1, zoom / hwApplied)
   const isPresetZoom = ZOOM_PRESETS.some((p) => Math.abs(zoom - p) < 0.05)
 
   return (
@@ -333,7 +373,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       {/* Cabecera */}
       <header className="absolute inset-x-0 top-0 flex items-center gap-3 p-4 pt-[max(16px,env(safe-area-inset-top))]">
         <button
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="Cerrar cámara"
           className="grid h-11 w-11 place-items-center rounded-full bg-black/55"
         >
@@ -520,7 +560,7 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       {/* Destello al hacer la foto */}
       {flash && <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-white/70" />}
 
-      <input ref={fileInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={onFilePicked} />
+      <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={onFilePicked} />
     </div>
   )
 }

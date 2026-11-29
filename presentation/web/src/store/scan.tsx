@@ -32,6 +32,7 @@ export interface ScanDraft {
   plate: string
   brand: string
   model: string
+  color: string
   clientName: string
   clientPhone: string
   clientLanguage: Language
@@ -45,19 +46,20 @@ export interface ScanDraft {
   activeSince: string | null // en la salida: desde cuándo está en el taller
 }
 
-const emptyTire = (): TireDraft => ({ sidewall: null, code: '', grooves: {} })
+const emptyTire = (_pos?: TirePosition): TireDraft => ({ sidewall: null, code: '', grooves: {} })
 
 export const emptyDraft = (): ScanDraft => ({
   kind: 'entry',
   plate: '',
   brand: '',
   model: '',
+  color: '',
   clientName: '',
   clientPhone: '',
   clientLanguage: 'es',
   mechanic: localStorage.getItem('mechanic') ?? '',
   startedAt: null,
-  tires: { FL: emptyTire(), FR: emptyTire(), RL: emptyTire(), RR: emptyTire() },
+  tires: { FL: emptyTire('FL'), FR: emptyTire('FR'), RL: emptyTire('RL'), RR: emptyTire('RR') },
   damages: [],
   videoNotes: [],
   mechanicNotes: '',
@@ -67,14 +69,43 @@ export const emptyDraft = (): ScanDraft => ({
 
 const KEY = 'rodi-scan-draft'
 
+function mergeTire(pos: TirePosition, raw: Partial<TireDraft> | null | undefined): TireDraft {
+  const base = emptyTire(pos)
+  if (!raw || typeof raw !== 'object') return base
+  return {
+    ...base,
+    ...raw,
+    sidewall: raw.sidewall ?? null,
+    code: typeof raw.code === 'string' ? raw.code : '',
+    grooves: raw.grooves && typeof raw.grooves === 'object' ? { ...raw.grooves } : {},
+  }
+}
+
 function load(): ScanDraft {
+  const base = emptyDraft()
   try {
     const raw = localStorage.getItem(KEY)
-    if (raw) return { ...emptyDraft(), ...JSON.parse(raw) }
+    if (!raw) return base
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return base
+    const rawTires = parsed.tires && typeof parsed.tires === 'object' ? parsed.tires : {}
+    return {
+      ...base,
+      ...parsed,
+      color: typeof parsed.color === 'string' ? parsed.color : '',
+      tires: {
+        FL: mergeTire('FL', rawTires.FL),
+        FR: mergeTire('FR', rawTires.FR),
+        RL: mergeTire('RL', rawTires.RL),
+        RR: mergeTire('RR', rawTires.RR),
+      },
+      damages: Array.isArray(parsed.damages) ? parsed.damages : [],
+      videoNotes: Array.isArray(parsed.videoNotes) ? parsed.videoNotes : [],
+    }
   } catch {
     /* borrador corrupto: se empieza de cero */
+    return base
   }
-  return emptyDraft()
 }
 
 export function tireDepths(t: TireDraft) {
@@ -128,7 +159,7 @@ export function toInspection(d: ScanDraft): Inspection {
     inspection_id: null,
     kind: d.kind,
     plate: d.plate.replace(/[\s-]/g, '').toUpperCase(),
-    vehicle: { brand: d.brand || null, model: d.model || null, color: null },
+    vehicle: { brand: d.brand || null, model: d.model || null, color: d.color || null },
     created_at: null,
     duration_seconds: d.startedAt ? Math.round((Date.now() - d.startedAt) / 1000) : null,
     client_language: d.clientLanguage,
@@ -190,13 +221,16 @@ export function ScanProvider({ children }: { children: ReactNode }) {
   const update = useCallback((patch: Partial<ScanDraft>) => setDraft((d) => ({ ...d, ...patch })), [])
   const updateTire = useCallback(
     (position: TirePosition, patch: Partial<TireDraft>) =>
-      setDraft((d) => ({ ...d, tires: { ...d.tires, [position]: { ...d.tires[position], ...patch } } })),
+      setDraft((d) => {
+        const cur = d.tires[position] ?? emptyTire(position)
+        return { ...d, tires: { ...d.tires, [position]: { ...cur, ...patch } } }
+      }),
     [],
   )
   const setGroove = useCallback(
     (position: TirePosition, reading: GrooveReading) =>
       setDraft((d) => {
-        const t = d.tires[position]
+        const t = d.tires[position] ?? emptyTire(position)
         return { ...d, tires: { ...d.tires, [position]: { ...t, grooves: { ...t.grooves, [reading.zone]: reading } } } }
       }),
     [],

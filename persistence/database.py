@@ -8,10 +8,12 @@ from psycopg.rows import dict_row
 
 load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://rodi:rodi@localhost:5432/rodi_vision")
+DEFAULT_DATABASE_URL = "postgresql://rodi:rodi@localhost:5432/rodi_vision"
+DATABASE_URL = (os.getenv("DATABASE_URL") or "").strip() or DEFAULT_DATABASE_URL
 
 
 @contextmanager
 def get_conn():
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+    url = (os.getenv("DATABASE_URL") or "").strip() or DATABASE_URL
+    with psycopg.connect(url, row_factory=dict_row, connect_timeout=2) as conn:
         yield conn

@@ -2,6 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+COPY rodi rodi
 COPY business business
 COPY persistence persistence
 COPY presentation/api presentation/api

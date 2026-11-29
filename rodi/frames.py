@@ -1,8 +1,22 @@
 """OpenCV frame sampling and representative damage-frame extraction for level 5."""
+import math
 from pathlib import Path
 
 import cv2
 from PIL import Image
+
+
+def _clean_fps(raw_fps: float | None) -> float:
+    if not raw_fps or not math.isfinite(raw_fps) or raw_fps <= 0 or raw_fps > 240:
+        return 30.0
+    return float(raw_fps)
+
+
+def _clean_frame_count(raw_count: float | None) -> int:
+    if raw_count is None or not math.isfinite(raw_count):
+        return 0
+    count = int(raw_count)
+    return count if 0 < count < 10_000_000 else 0
 
 
 def extract_video_windows(
@@ -26,9 +40,7 @@ def extract_video_windows(
 
     samples: list[tuple[float, Image.Image]] = []
     try:
-        source_fps = capture.get(cv2.CAP_PROP_FPS)
-        if not source_fps or source_fps <= 0:
-            raise RuntimeError(f"video has invalid frame rate: {video_path}")
+        source_fps = _clean_fps(capture.get(cv2.CAP_PROP_FPS))
 
         frame_index = 0
         sample_index = 0
@@ -70,27 +82,28 @@ def save_damage_frames(video_path: str, damages, out_dir: str | Path) -> None:
         raise RuntimeError(f"could not open video: {video_path}")
 
     try:
-        fps = capture.get(cv2.CAP_PROP_FPS)
-        frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
-        duration = frame_count / fps if fps and fps > 0 else None
+        fps = _clean_fps(capture.get(cv2.CAP_PROP_FPS))
+        frame_count = _clean_frame_count(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        duration = frame_count / fps if frame_count > 0 else None
 
         for damage in damages:
+            frame_path = output / f"damage_{damage.id}.jpg"
+            frame_path.unlink(missing_ok=True)
             middle = max(0.0, (float(damage.t_start) + float(damage.t_end)) / 2)
             if duration is not None:
                 middle = min(middle, max(0.0, duration - 0.001))
             capture.set(cv2.CAP_PROP_POS_MSEC, middle * 1000)
             ok, frame = capture.read()
-            if not ok and fps and fps > 0:
+            if not ok and fps > 0:
                 frame_index = int(round(middle * fps))
-                if frame_count:
-                    frame_index = min(frame_index, int(frame_count) - 1)
+                if frame_count > 0:
+                    frame_index = min(frame_index, frame_count - 1)
                 capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
                 ok, frame = capture.read()
             if not ok:
                 damage.frame_path = None  # keep the damage, just without a photo
                 continue
 
-            frame_path = output / f"damage_{damage.id}.jpg"
             if not cv2.imwrite(str(frame_path), frame):
                 raise RuntimeError(f"could not save damage frame: {frame_path}")
             damage.frame_path = str(frame_path)

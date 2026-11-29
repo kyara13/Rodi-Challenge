@@ -11,7 +11,10 @@ router = APIRouter(prefix="/vehicles", tags=["vehicles"])
 @router.get("/history")
 def history():
     """Datos para la pantalla de historial (vista vehicle_history)."""
-    return inspection_repository.history()
+    try:
+        return inspection_repository.history()
+    except Exception as e:
+        raise HTTPException(503, f"Base de datos no disponible: {e}")
 
 
 @router.get("/dashboard", response_model=WorkshopDashboard)

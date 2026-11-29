@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from rodi import frames, vlm
 from rodi.schemas import Damage, VehicleCheckin
 
+_DEFAULT_ASK_IMAGES = vlm.ask_images
+
 EXHAUSTIVE_PROMPT = """List EVERY visible imperfection, including minor ones (picotazos, rayadas finas,
 rozaduras, abolladuras leves, faros opacos, pintura descolorida); a used car typically has
 3-10; include uncertain ones with status pendiente instead of leaving them out.
@@ -282,7 +284,15 @@ def _normalized_bbox(bbox: list[float] | None) -> list[float] | None:
 
 
 def _confirm_damage(damage: Damage, out_dir: str | Path) -> tuple[Damage | None, str | None]:
-    frame_path = Path(out_dir) / f"damage_{damage.id}.jpg"
+    if damage.frame_path is not None:
+        if not damage.frame_path or not Path(damage.frame_path).is_file():
+            damage.frame_path = None
+            return damage, None
+        frame_path = Path(damage.frame_path)
+    elif vlm.ask_images is _DEFAULT_ASK_IMAGES:
+        return damage, None
+    else:
+        frame_path = Path(out_dir) / f"damage_{damage.id}.jpg"
     prompt = CONFIRMATION_PROMPT.format(
         damage_id=damage.id,
         zone=damage.zone,
@@ -313,19 +323,70 @@ def _model_kw(frames: bool = False) -> dict:
     return kw
 
 
+def _prepare_video_for_vlm(video_path: str, out_dir: str | Path) -> tuple[str, str | None]:
+    src = Path(video_path)
+    if not src.is_file():
+        return video_path, None
+    ext = src.suffix.lower()
+    size = src.stat().st_size
+    if size <= 13_500_000 and ext not in {".mov", ".webm"}:
+        return video_path, None
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    dest = out / f"{src.stem}_720p.mp4"
+    try:
+        import subprocess
+        import imageio_ffmpeg
+
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        scale = "scale='if(gt(iw,ih),1280,-2)':'if(gt(iw,ih),-2,1280)'"
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-loglevel", "error", "-i", str(src), "-vf", scale, "-r", "15",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "26",
+                "-movflags", "+faststart", "-an", str(dest),
+            ],
+            check=True, timeout=240,
+        )
+        if dest.is_file() and dest.stat().st_size > 13_500_000:
+            scale_small = "scale='if(gt(iw,ih),960,-2)':'if(gt(iw,ih),-2,960)'"
+            dest_small = out / f"{src.stem}_540p.mp4"
+            subprocess.run(
+                [
+                    ffmpeg, "-y", "-loglevel", "error", "-i", str(src), "-vf", scale_small, "-r", "12",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "31",
+                    "-movflags", "+faststart", "-an", str(dest_small),
+                ],
+                check=True, timeout=240,
+            )
+            if dest_small.is_file() and dest_small.stat().st_size > 0:
+                dest = dest_small
+        if dest.is_file() and dest.stat().st_size > 0:
+            return str(dest), f"Vídeo preparado ({size / 1e6:.1f} MB -> {dest.stat().st_size / 1e6:.1f} MB)"
+    except Exception as error:
+        return video_path, f"No se pudo reducir el vídeo ({error}); se analiza el original"
+    return video_path, None
+
+
 def inspect_video(video_path: str, out_dir: str | Path, frames_video: str | None = None) -> VehicleCheckin:
     """Inspect, merge and visually confirm candidate exterior damages.
 
     video_path: the video for the whole-video call (can be the light 1280 px copy).
     frames_video: where frames are cut from for the window pass and the sheet photos. Pass the
     ORIGINAL phone video here so small scratches keep their detail. Defaults to video_path."""
-    frames_video = frames_video or video_path
+    explicit_frames = frames_video is not None
+    orig_ext = Path(video_path).suffix.lower()
+    vlm_video, prep_note = _prepare_video_for_vlm(video_path, out_dir)
+    if not explicit_frames:
+        frames_video = vlm_video if orig_ext in {".mov", ".webm"} else video_path
     whole_ok = False
     try:
-        checkin = VehicleCheckin.model_validate(vlm.ask_video(PROMPT, video_path, schema=VehicleCheckin, **_model_kw()))
+        checkin = VehicleCheckin.model_validate(vlm.ask_video(PROMPT, vlm_video, schema=VehicleCheckin, **_model_kw()))
         whole_ok = True
     except Exception as error:  # the frame-window pass below can still find the damage
         checkin = VehicleCheckin(notes=[f"Análisis del vídeo completo no disponible: {error}"])
+    if prep_note:
+        checkin.notes.insert(0, prep_note)
     damages = list(checkin.damages)
 
     try:

@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, Loader2, XCircle } from 'lucide-react'
+import { CheckCircle2, Loader2, Smartphone, XCircle } from 'lucide-react'
 import { api, apiUrl, DEFAULT_API_URL } from '../api/client'
 import { LANGUAGES } from '../i18n'
 import { getSettings, saveSettings, type Settings as S } from '../lib/settings'
+import { stopVoice } from '../lib/voice'
 import { useScan } from '../store/scan'
 
 const field = 'h-12 w-full rounded-xl border-[1.5px] border-[#C9CACD] bg-white px-3 text-base text-rodi-dark outline-none focus:border-rodi-dark'
@@ -34,17 +35,29 @@ export default function Settings() {
     setCheck('busy')
     try {
       const h = await api.health()
+      const geminiReady = Boolean(h.gemini_ready ?? h.gemini_key_loaded)
       setCheck('ok')
-      setCheckText(h.gemini_key_loaded ? t('settings.serverOk') : t('settings.serverNoKey'))
+      setCheckText(geminiReady ? t('settings.serverOk') : t('settings.serverNoKey'))
     } catch (e) {
       setCheck('fail')
       setCheckText((e as Error).message)
     }
   }
 
+  const originFallback = typeof window !== 'undefined' ? window.location.origin : ''
+  const effectiveServerUrl = apiUrl() || originFallback
+  const serverPlaceholder = DEFAULT_API_URL || originFallback
+
   return (
     <section className="flex flex-col gap-4">
       <h1 className="text-2xl font-extrabold">{t('settings.title')}</h1>
+
+      <div className="flex items-start gap-3 rounded-2xl border border-[#E2E4E8] bg-white px-4 py-3 text-[13px] leading-snug text-rodi-dark">
+        <Smartphone size={18} className="mt-0.5 shrink-0 text-rodi-dark" aria-hidden="true" />
+        <p>
+          En iPhone (Safari): pulsa <strong>Compartir → Añadir a pantalla de inicio</strong> para usar Rodi Vision a pantalla completa como app nativa.
+        </p>
+      </div>
 
       <div className="flex flex-col gap-3 rounded-2xl bg-white p-4">
         <h2 className="text-sm font-bold tracking-wide text-[#5E5F63] uppercase">{t('settings.app')}</h2>
@@ -99,17 +112,25 @@ export default function Settings() {
       <div className="flex flex-col gap-1 rounded-2xl bg-white px-4 pt-4 pb-1">
         <h2 className="text-sm font-bold tracking-wide text-[#5E5F63] uppercase">{t('settings.measure')}</h2>
         <Toggle label={t('settings.allowAi')} help={t('settings.allowAiHelp')} checked={s.allowAiDepth} onChange={(v) => set({ allowAiDepth: v })} />
-        <Toggle label={t('settings.voice')} help={t('settings.voiceHelp')} checked={s.voice} onChange={(v) => set({ voice: v })} />
+        <Toggle
+          label={t('settings.voice')}
+          help={t('settings.voiceHelp')}
+          checked={s.voice}
+          onChange={(v) => {
+            if (!v) stopVoice()
+            set({ voice: v })
+          }}
+        />
       </div>
 
       <div className="flex flex-col gap-3 rounded-2xl bg-white p-4">
         <h2 className="text-sm font-bold tracking-wide text-[#5E5F63] uppercase">{t('settings.server')}</h2>
         <label className="flex flex-col gap-1.5 text-sm font-bold">
           {t('settings.serverUrl')}
-          <input className={field} inputMode="url" placeholder={DEFAULT_API_URL} value={s.apiUrl} onChange={(e) => set({ apiUrl: e.target.value })} />
+          <input className={field} inputMode="url" placeholder={serverPlaceholder} value={s.apiUrl} onChange={(e) => set({ apiUrl: e.target.value })} />
         </label>
         <p className="text-[13px] text-[#5E5F63]">
-          {t('settings.serverUsed')}: <strong className="font-mono">{apiUrl()}</strong>
+          {t('settings.serverUsed')}: <strong className="font-mono">{effectiveServerUrl}</strong>
           {s.apiUrl && (
             <button type="button" onClick={() => set({ apiUrl: '' })} className="ml-2 font-bold underline">
               {t('settings.serverReset')}

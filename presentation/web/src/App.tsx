@@ -1,4 +1,4 @@
-import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import Layout from './components/Layout'
 import Home from './pages/Home'
 import TireDetail from './pages/TireDetail'
@@ -24,6 +24,11 @@ function ScanLayout() {
   )
 }
 
+function KeyedTireScan() {
+  const { position } = useParams()
+  return <TireScan key={position} />
+}
+
 export default function App() {
   return (
     <ScanProvider>
@@ -32,7 +37,7 @@ export default function App() {
         <Route path="/scan" element={<ScanLayout />}>
           <Route path="plate" element={<Plate />} />
           <Route path="tires" element={<Tires />} />
-          <Route path="tire/:position" element={<TireScan />} />
+          <Route path="tire/:position" element={<KeyedTireScan />} />
           <Route path="summary" element={<Summary />} />
           <Route path="video" element={<Video />} />
           <Route path="send" element={<Send />} />

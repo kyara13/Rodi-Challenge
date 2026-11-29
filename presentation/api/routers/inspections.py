@@ -45,7 +45,10 @@ def email_preview(inspection: Inspection):
 
 @router.get("/{inspection_id}", response_model=Inspection)
 def get(inspection_id: str):
-    found = inspection_repository.get(inspection_id)
+    try:
+        found = inspection_repository.get(inspection_id)
+    except Exception as e:
+        raise HTTPException(503, f"Base de datos no disponible: {e}")
     if not found:
         raise HTTPException(404, "Inspección no encontrada")
     return found
@@ -53,7 +56,12 @@ def get(inspection_id: str):
 
 @router.get("/{inspection_id}/email", response_class=HTMLResponse)
 def email(inspection_id: str):
-    found = inspection_repository.get(inspection_id)
+    try:
+        found = inspection_repository.get(inspection_id)
+    except Exception as e:
+        raise HTTPException(503, f"Base de datos no disponible: {e}")
     if not found:
         raise HTTPException(404, "Inspección no encontrada")
-    return report_service.render_email(inspection_service.evaluate(found))
+    evaluated = inspection_service.evaluate(found)
+    new_ids = inspection_service.new_damage_numbers(evaluated)
+    return report_service.render_email(evaluated, new_ids)

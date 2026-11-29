@@ -39,21 +39,32 @@ export default function Summary() {
   const [error, setError] = useState<string | null>(null)
   const [forecasts, setForecasts] = useState<WearForecast[]>([])
 
+  const evalKey = JSON.stringify([draft.plate, draft.kind, draft.tires, draft.damages])
+
   useEffect(() => {
     let cancelled = false
+    setError(null)
+    const inspection = toInspection(draft)
     api
-      .evaluate(toInspection(draft))
-      .then((r) => !cancelled && setResult(r))
-      .catch((e: Error) => !cancelled && setError(e.message))
-    api
-      .wearForecast(draft.plate, toInspection(draft))
-      .then((f) => !cancelled && setForecasts(f))
-      .catch(() => undefined)
+      .evaluate(inspection)
+      .then((r) => {
+        if (!cancelled) setResult(r)
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setError(e.message)
+      })
+    if (draft.plate.trim()) {
+      api
+        .wearForecast(draft.plate, inspection)
+        .then((f) => {
+          if (!cancelled) setForecasts(f)
+        })
+        .catch(() => undefined)
+    }
     return () => {
       cancelled = true
     }
-    // Solo al entrar: el borrador no cambia en esta pantalla
-  }, [])
+  }, [evalKey])
 
   const wheels = Object.fromEntries(
     POSITIONS.map((p) => {
@@ -71,6 +82,8 @@ export default function Summary() {
   const alignment = result?.quote.some((q) => q.price_code === 'alignment')
   const anyTread = POSITIONS.some((p) => wheels[p].min !== null)
   const sidewallsCount = POSITIONS.filter((p) => sidewallDone(draft.tires[p])).length
+  const doneCount = POSITIONS.filter((p) => wheels[p].done).length
+  const noneScanned = doneCount === 0 && !anyTread && sidewallsCount === 0
   const sizes = new Set(
     POSITIONS.map((p) => draft.tires[p].sidewall)
       .filter((s) => s?.width_mm)
@@ -96,10 +109,18 @@ export default function Summary() {
               ? 'bg-[#FFE4D3] text-[#7A2E00]'
               : hasWarn
                 ? 'bg-[#FFF4C2] text-[#7A5B00]'
-                : 'bg-[#E3F4EA] text-[#1B6B3A]'
+                : noneScanned
+                  ? 'bg-[#EDEDEA] text-[#3F4044]'
+                  : 'bg-[#E3F4EA] text-[#1B6B3A]'
           }`}
         >
-          {hasWarn ? <AlertTriangle size={28} className="shrink-0" /> : <CheckCircle2 size={28} className="shrink-0" />}
+          {hasWarn ? (
+            <AlertTriangle size={28} className="shrink-0" />
+          ) : noneScanned ? (
+            <Gauge size={28} className="shrink-0 text-[#5E5F63]" />
+          ) : (
+            <CheckCircle2 size={28} className="shrink-0" />
+          )}
           <span className="flex flex-col">
             <strong className="text-base">
               {replace.length
@@ -108,9 +129,11 @@ export default function Summary() {
                   ? t('scan.watchOldTires', { count: oldTires.length })
                   : watch.length
                     ? t('scan.watchTires', { count: watch.length })
-                    : !anyTread && sidewallsCount > 0
-                      ? t('scan.quickScanReady', { count: sidewallsCount })
-                      : t('scan.allGood')}
+                    : noneScanned
+                      ? t('scan.noTiresScanned', { defaultValue: 'Neumáticos sin escanear' })
+                      : !anyTread && sidewallsCount > 0
+                        ? t('scan.quickScanReady', { count: sidewallsCount })
+                        : t('scan.allGood')}
             </strong>
             {illegal && <span className="text-sm font-bold">{t('scan.illegalWarning')}</span>}
             {!hasWarn && !anyTread && sidewallsCount > 0 && (
@@ -134,6 +157,11 @@ export default function Summary() {
               sw?.brand && sizeLabel !== sw.brand ? sw.brand : null,
               dotLabel,
             ].filter(Boolean) as string[]
+            const d = tireDepths(draftTire)
+            const innerMm = tr.tread?.depth_mm?.inner ?? d.inner
+            const outerMm = tr.tread?.depth_mm?.outer ?? d.outer
+            const hasBothZones = innerMm !== null && outerMm !== null
+            const wearLabel = tr.wear_explanation ?? (hasBothZones ? t('wear.even') : null)
             const minMm = tr.tread?.min_depth_mm ?? wheels[tr.position].min
             const ageWarn =
               sw?.age_status && sw.age_status !== 'ok'
@@ -149,7 +177,7 @@ export default function Summary() {
                   {specParts.length > 0 && <strong className="text-rodi-dark">{specParts.join(' · ')}</strong>}
                   {minMm !== null ? (
                     <span className={tr.wear_explanation && tr.wear_explanation !== 'Desgaste uniforme' ? 'font-semibold text-[#7A5B00]' : ''}>
-                      {formatMm(minMm)} mm · {tr.wear_explanation ?? t('wear.even')}
+                      {wearLabel ? `${formatMm(minMm)} mm · ${wearLabel}` : `${formatMm(minMm)} mm`}
                     </span>
                   ) : (
                     <span className="text-[#5E5F63]">

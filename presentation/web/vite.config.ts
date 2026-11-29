@@ -10,19 +10,46 @@ export default defineConfig({
     // App instalable en el móvil ("Añadir a pantalla de inicio")
     VitePWA({
       registerType: 'autoUpdate',
-      // Sin service worker: dentro de la app Android guardaba en caché la versión vieja
-      // y no se veían los cambios al reinstalar. El manifest (icono, nombre) se mantiene.
+      // Sin service worker auto-registrado (main.tsx desregistra SW antiguos para evitar caché obsoleta),
+      // pero si se sirve/registra SW nunca intercepta rutas del backend ni /media.
       injectRegister: null,
+      workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
+        navigateFallbackDenylist: [
+          /^\/analyze/,
+          /^\/inspections/,
+          /^\/vehicles/,
+          /^\/media/,
+          /^\/health/,
+          /^\/docs/,
+          /^\/openapi\.json/,
+        ],
+      },
       manifest: {
         name: 'Rodi Vision',
         short_name: 'Rodi Vision',
         theme_color: '#36373B',
         background_color: '#FFFFFF',
         display: 'standalone',
-        icons: [{ src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml' }],
+        icons: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml' },
+        ],
       },
     }),
   ],
-  // host: true → accesible desde el móvil en la misma red (http://IP-del-portátil:5173)
-  server: { host: true },
+  // host: true → accesible desde el móvil en la misma red; proxy → mismo origen en desarrollo (:5173 → :8000)
+  server: {
+    host: true,
+    proxy: {
+      '/analyze': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/inspections': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/vehicles': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/media': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/health': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+    },
+  },
 })

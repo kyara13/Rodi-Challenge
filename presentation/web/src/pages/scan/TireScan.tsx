@@ -38,8 +38,17 @@ export default function TireScan() {
   const [notice, setNotice] = useState<NoticeData | null>(null)
   const closeNotice = useCallback(() => setNotice(null), [])
   const autoOpened = useRef<string | null>(null)
-  const wasDone = useRef<boolean | null>(null)
+  const nowDone = POSITIONS.includes(position as TirePosition) ? tireDone(draft.tires[position as TirePosition]) : false
+  const wasDone = useRef<boolean>(nowDone)
+  const mountedRef = useRef(true)
   const [zoom, setZoom] = useState<string | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const stepFor = (id: StepId): CameraStep =>
     id === 'sidewall'
@@ -66,7 +75,6 @@ export default function TireScan() {
   }, [position])
 
   // Rueda terminada: decirlo y a cuál ir después (solo al pasar de "falta algo" a "hecha")
-  const nowDone = POSITIONS.includes(position as TirePosition) ? tireDone(draft.tires[position as TirePosition]) : false
   useEffect(() => {
     if (wasDone.current === false && nowDone) {
       const i = POSITIONS.indexOf(position as TirePosition)
@@ -91,12 +99,15 @@ export default function TireScan() {
   async function onStepCapture(file: File, step: CameraStep, _index: number, burstFrames?: File[]) {
     startClock()
     const id = step.id as StepId
-    setStatus((st) => ({ ...st, [id]: 'busy' }))
-    setNote((n) => ({ ...n, [id]: undefined }))
+    if (mountedRef.current) {
+      setStatus((st) => ({ ...st, [id]: 'busy' }))
+      setNote((n) => ({ ...n, [id]: undefined }))
+    }
     if (id === 'sidewall') {
       try {
         const spec = await api.analyzeSidewall(file)
         updateTire(pos, { sidewall: spec, code: spec.raw_text ?? '' })
+        if (!mountedRef.current) return
         const ok = Boolean(spec.width_mm || spec.rim_inches || spec.dot || spec.brand)
         setStatus((st) => ({ ...st, sidewall: ok ? 'ok' : 'warn' }))
         const size = spec.width_mm ? `${spec.width_mm}/${spec.aspect_ratio ?? '?'} R${spec.rim_inches ?? '?'}` : spec.brand ?? ''
@@ -110,6 +121,7 @@ export default function TireScan() {
           setNotice(null)
         }
       } catch (e) {
+        if (!mountedRef.current) return
         setStatus((st) => ({ ...st, sidewall: 'error' }))
         vibrate('error')
         say('sidewall_bad')
@@ -120,6 +132,7 @@ export default function TireScan() {
     try {
       const g = await api.analyzeGroove(id, file, burstFrames)
       setGroove(pos, g)
+      if (!mountedRef.current) return
       const state: StepState = g.depth_mm === null ? 'error' : g.quality_warnings.length || g.method === 'vlm' ? 'warn' : 'ok'
       setStatus((st) => ({ ...st, [id]: state }))
       setNote((n) => ({ ...n, [id]: g.depth_mm === null ? undefined : `${formatMm(g.depth_mm)} mm` }))
@@ -133,6 +146,7 @@ export default function TireScan() {
       }
       if (g.depth_mm === null) setNotice(makeNotice('error', t('scan.coinMissing', { zone: t(`tire.${id}`) })))
     } catch (e) {
+      if (!mountedRef.current) return
       setStatus((st) => ({ ...st, [id]: 'error' }))
       vibrate('error')
       say('error')
@@ -226,10 +240,10 @@ export default function TireScan() {
                   {busy(zone) ? <Loader2 size={18} className="animate-spin" /> : <ScanLine size={18} />}
                   {busy(zone) ? t('scan.measuring') : g?.image ? t('common.retake') : t('scan.photo')}
                 </button>
-                <label className="sr-only" htmlFor={`d-${zone}`}>{t('scan.depthOf', { zone: t(`tire.${zone}`) })}</label>
+                <label className="sr-only" htmlFor={`d-${pos}-${zone}`}>{t('scan.depthOf', { zone: t(`tire.${zone}`) })}</label>
                 <input
-                  id={`d-${zone}`}
-                  key={`${zone}-${g?.depth_mm ?? ''}`}
+                  id={`d-${pos}-${zone}`}
+                  key={`${pos}-${zone}-${g?.depth_mm ?? ''}`}
                   inputMode="decimal"
                   defaultValue={g?.depth_mm === null || g?.depth_mm === undefined ? '' : formatMm(g.depth_mm)}
                   onBlur={(e) => setManual(zone, e.target.value)}
@@ -306,7 +320,11 @@ export default function TireScan() {
       )}
 
       {zoom && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/85 p-4" role="dialog" aria-modal="true">
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/85 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
+          role="dialog"
+          aria-modal="true"
+        >
           <img src={zoom} alt={t('scan.seeDetection')} className="max-h-[75vh] w-full rounded-xl object-contain" />
           <p className="text-center text-sm text-white">{t('scan.detectionLegend')}</p>
           <button type="button" onClick={() => setZoom(null)} className="h-12 rounded-xl bg-white px-6 font-bold text-rodi-dark">

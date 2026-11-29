@@ -6,29 +6,65 @@ import mockInspection from '../mocks/inspection.json'
 import { getSettings } from '../lib/settings'
 
 // VITE_API_URL en .env.local · se puede cambiar en Ajustes.
-// Por USB (adb reverse) usar http://127.0.0.1:8000 y NO localhost: dentro de la app Android, Capacitor
-// se queda las peticiones GET a "localhost" (es su propio servidor) y devuelve el index.html.
-export const DEFAULT_API_URL = (import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000').replace(/\/$/, '')
+// En navegador / PWA (FastAPI sirviendo dist/ en :8000 o :8443, túnel HTTPS *.trycloudflare.com, o Vite dev :5173/:4173 con proxy)
+// se usa mismo origen ('') para evitar errores Mixed-Content y no tener que configurar IPs en el iPhone.
+// Dentro de Capacitor (iOS capacitor:// o Android http(s)://localhost sin puerto), usar http://127.0.0.1:8000.
+function detectDefaultApiUrl(): string {
+  const envUrl = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '')
+  if (envUrl) return envUrl
+  if (typeof window === 'undefined') return 'http://127.0.0.1:8000'
+  const { protocol, hostname, port } = window.location
+  if (protocol === 'capacitor:' || (hostname === 'localhost' && port === '')) {
+    return 'http://127.0.0.1:8000'
+  }
+  if (protocol.startsWith('http')) {
+    return ''
+  }
+  return 'http://127.0.0.1:8000'
+}
+
+export const DEFAULT_API_URL = detectDefaultApiUrl()
 const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === 'true'
 
-/** Normaliza lo que se escriba en Ajustes: "localhost:8000", "192.168.1.5:8000/", "http://localhost:8000"... */
+/** Normaliza lo que se escriba en Ajustes: "", "192.168.1.50", "192.168.1.5:8000/", "https://xxx.trycloudflare.com"... */
 export function normalizeApiUrl(raw: string): string {
   let url = raw.trim().replace(/\/+$/, '')
   if (!url) return DEFAULT_API_URL
-  if (!/^https?:\/\//i.test(url)) url = `http://${url}` // sin http:// el navegador lo trata como ruta de la app
-  url = url.replace(/:\/\/localhost(?=[:/]|$)/i, '://127.0.0.1') // ver el comentario de DEFAULT_API_URL
-  if (!/:\d+$/.test(url.replace(/^https?:\/\//, '').split('/')[0])) url += ':8000'
+  if (!/^https?:\/\//i.test(url)) url = `http://${url}` // sin http(s):// (ej. 192.168.1.50) asumir http://
+  url = url.replace(/:\/\/localhost(?=[:/]|$)/i, '://127.0.0.1') // evitar colisión con localhost de Capacitor
+  // Nunca añadir :8000 a URLs https:// ni a URLs que ya tengan puerto o ruta; solo a IP/host de red local desnudo
+  if (/^http:\/\//i.test(url)) {
+    const rest = url.replace(/^http:\/\//i, '')
+    if (!rest.includes('/') && !/:\d+$/.test(rest)) {
+      const isBareLanHost =
+        /^\d{1,3}(\.\d{1,3}){3}$/.test(rest) ||
+        /\.local$/i.test(rest) ||
+        !rest.includes('.')
+      if (isBareLanHost) url += ':8000'
+    }
+  }
   return url
 }
 
 export function apiUrl(): string {
-  return normalizeApiUrl(getSettings().apiUrl)
+  const custom =
+    getSettings().apiUrl ||
+    (typeof localStorage !== 'undefined' ? localStorage.getItem('rodi-api-url') ?? '' : '')
+  return normalizeApiUrl(custom)
 }
 
-/** Las fotos que devuelve el backend vienen como /media/...: aquí se convierten en URL completa. */
+function displayServerUrl(): string {
+  const base = apiUrl()
+  if (base) return base
+  return typeof window !== 'undefined' ? window.location.origin : '(mismo origen)'
+}
+
+/** Las fotos que devuelve el backend vienen como /media/...: aquí se convierten en URL completa o ruta del mismo origen. */
 export function mediaUrl(path: string | null | undefined): string | null {
   if (!path) return null
-  return path.startsWith('http') || path.startsWith('blob:') ? path : `${apiUrl()}${path}`
+  if (path.startsWith('http') || path.startsWith('blob:') || path.startsWith('data:')) return path
+  const clean = path.startsWith('/') ? path : `/${path}`
+  return `${apiUrl()}${clean}`
 }
 
 /** fetch con mensajes que entiende el mecánico (sin wifi, servidor apagado, tarda demasiado...). */
@@ -39,7 +75,7 @@ async function request(input: string, init?: RequestInit, timeoutMs = 60000): Pr
     return await fetch(input, { ...init, signal: ctrl.signal })
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw new Error('El servidor tarda demasiado en responder. Inténtalo otra vez.')
-    throw new Error(`Sin conexión con el servidor (${apiUrl()}). Comprueba la wifi y que el backend esté encendido.`)
+    throw new Error(`Sin conexión con el servidor (${displayServerUrl()}). Comprueba la wifi y que el backend esté encendido.`)
   } finally {
     window.clearTimeout(timer)
   }
@@ -49,7 +85,7 @@ async function check<T>(res: Response, path: string): Promise<T> {
   const type = res.headers.get('content-type') ?? ''
   if (res.ok && type.includes('text/html')) {
     // Respondió una página web en vez del backend: la dirección del servidor está mal
-    throw new Error(`La dirección del servidor no es la del backend (${apiUrl()}). Revísala en Ajustes → Servidor.`)
+    throw new Error(`La dirección del servidor no es la del backend (${displayServerUrl()}). Revísala en Ajustes → Servidor.`)
   }
   if (!res.ok) {
     let detail = `${res.status}`

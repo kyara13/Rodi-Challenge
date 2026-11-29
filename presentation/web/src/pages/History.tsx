@@ -111,9 +111,19 @@ export default function History() {
       })}
 
       {report && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-white" role="dialog" aria-modal="true" aria-label={report.title}>
-          <div className="flex items-center gap-3 bg-rodi-dark px-4 py-3 text-white">
-            <button type="button" onClick={() => setReport(null)} aria-label={t('common.close')} className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10">
+        <div
+          className="fixed inset-0 z-50 flex flex-col bg-white pb-[env(safe-area-inset-bottom)]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={report.title}
+        >
+          <div className="flex shrink-0 items-center gap-3 bg-rodi-dark px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 text-white">
+            <button
+              type="button"
+              onClick={() => setReport(null)}
+              aria-label={t('common.close')}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10"
+            >
               <X size={22} />
             </button>
             <strong className="truncate">{report.title}</strong>

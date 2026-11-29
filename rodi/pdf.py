@@ -1,6 +1,7 @@
 """PDF versions of the customer report (level 4) and the check-in sheet (level 5), ready to send or print."""
 import io
 from datetime import datetime
+from xml.sax.saxutils import escape as _xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -27,17 +28,22 @@ BODY = ParagraphStyle("body", parent=_styles["BodyText"], fontSize=11, leading=1
 SMALL = ParagraphStyle("small", parent=BODY, fontSize=9, leading=11, textColor=colors.HexColor("#5F6368"))
 
 
+def _esc(v: object) -> str:
+    return "" if v is None else _xml_escape(str(v))
+
+
 def _mm(v) -> str:
     return "-" if v is None else f"{v:.1f}".replace(".", ",")
 
 
 def _header(title: str, plate: str | None, extra: str | None = None) -> list:
-    line = " · ".join(x for x in (f"Matrícula <b>{plate}</b>" if plate else None, extra,
+    line = " · ".join(x for x in (f"Matrícula <b>{_esc(plate)}</b>" if plate else None,
+                                   _esc(extra) if extra else None,
                                    datetime.now().strftime("%d/%m/%Y %H:%M")) if x)
     bar = Table([[Paragraph("<b>RODI</b> VISION", ParagraphStyle("brand", parent=BODY, fontSize=14, textColor=RODI_DARK))]],
                 colWidths=[180 * mm], style=[("BACKGROUND", (0, 0), (-1, -1), RODI_YELLOW),
                                              ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)])
-    return [bar, Spacer(1, 6), Paragraph(title, H1), Paragraph(line, SMALL), Spacer(1, 6)]
+    return [bar, Spacer(1, 6), Paragraph(_esc(title), H1), Paragraph(line, SMALL), Spacer(1, 6)]
 
 
 def _build(story: list) -> bytes:
@@ -51,7 +57,7 @@ def report_pdf(r: TyreReport, plate: str | None = None) -> bytes:
     story = _header("Informe de neumáticos", plate)
     worst = next((STATUS[s] for s in ("ilegal", "cambiar", "planificar", "correcto")
                   if any(t.status == s for t in r.tyres)), ("Sin medir", colors.grey))
-    summary = Table([[Paragraph(f"<b>{r.summary}</b>", BODY)]], colWidths=[180 * mm],
+    summary = Table([[Paragraph(f"<b>{_esc(r.summary)}</b>", BODY)]], colWidths=[180 * mm],
                     style=[("LINEBEFORE", (0, 0), (0, 0), 6, worst[1]), ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F6F7F8")),
                            ("LEFTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)])
     story += [summary, Spacer(1, 8)]
@@ -76,7 +82,7 @@ def report_pdf(r: TyreReport, plate: str | None = None) -> bytes:
 
     if r.recommendations:
         story.append(Paragraph("Recomendaciones", H2))
-        story += [Paragraph(f"• {rec}", BODY) for rec in r.recommendations]
+        story += [Paragraph(f"• {_esc(rec)}", BODY) for rec in r.recommendations]
     km = [t.remaining_km_estimate for t in r.tyres if t.remaining_km_estimate is not None]
     if km and min(km) > 0:
         story += [Spacer(1, 6), Paragraph(f"Estimación orientativa: unos {min(km):,} km hasta el mínimo legal "
@@ -90,14 +96,14 @@ def checkin_pdf(c: VehicleCheckin, plate: str | None = None, new_ids: set[int] |
     new_ids = new_ids or set()
     vehicle = " · ".join(x for x in (c.vehicle, c.color) if x) or None
     story = _header("Ficha de recepción del vehículo", plate or c.plate, vehicle)
-    story += [Paragraph(checkin_summary(c), BODY), Spacer(1, 6)]
+    story += [Paragraph(_esc(checkin_summary(c)), BODY), Spacer(1, 6)]
     for d in c.damages:
         tag = " <font color='#C5221F'><b>NUEVO</b></font>" if d.id in new_ids else ""
         status = "confirmado" if d.status == "confirmado" else "pendiente de verificar"
-        text = [Paragraph(f"<b>{d.id}. {d.zone}</b>{tag}", BODY),
-                Paragraph(f"{d.description}", BODY),
-                Paragraph(f"Gravedad: <font color='{SEVERITY.get(d.severity, '#5F6368')}'><b>{d.severity}</b></font> · "
-                          f"{status} · vídeo {int(d.t_start) // 60}:{int(d.t_start) % 60:02d}", SMALL)]
+        text = [Paragraph(f"<b>{_esc(d.id)}. {_esc(d.zone)}</b>{tag}", BODY),
+                Paragraph(_esc(d.description), BODY),
+                Paragraph(f"Gravedad: <font color='{SEVERITY.get(d.severity, '#5F6368')}'><b>{_esc(d.severity)}</b></font> · "
+                          f"{_esc(status)} · vídeo {int(d.t_start) // 60}:{int(d.t_start) % 60:02d}", SMALL)]
         cells = [[text, ""]]
         img = _frame(d.frame_path, d.bbox)
         if img is not None:

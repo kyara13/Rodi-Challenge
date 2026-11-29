@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Ban, CheckCircle2, FileText, Loader2, Mail, Send as SendIcon } from 'lucide-react'
-import { api } from '../../api/client'
+import { api, mediaUrl } from '../../api/client'
 import type { Inspection, SaveResult } from '../../api/types'
 import ScanHeader from '../../components/scan/ScanHeader'
 import { vibrate } from '../../lib/feedback'
@@ -22,11 +22,17 @@ export default function Send() {
   const [error, setError] = useState<string | null>(null)
   const [report, setReport] = useState<string | null>(null)
   const [loadingReport, setLoadingReport] = useState(false)
+  const evalKey = JSON.stringify([draft.plate, draft.kind, draft.tires, draft.damages])
 
   async function showReport() {
     setLoadingReport(true)
     try {
-      setReport(await api.emailPreview(toInspection(draft)))
+      const rawHtml = await api.emailPreview(toInspection(draft))
+      const mediaPrefix = mediaUrl('/media/') ?? '/media/'
+      const html = rawHtml
+        .replace(/src="\/media\//g, `src="${mediaPrefix}`)
+        .replace(/src='\/media\//g, `src='${mediaPrefix}`)
+      setReport(html)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -35,17 +41,27 @@ export default function Send() {
   }
 
   useEffect(() => {
-    api.evaluate(toInspection(draft)).then(setPreview).catch((e: Error) => setError(e.message))
-  }, [])
+    if (sent) return
+    let cancelled = false
+    setError(null)
+    api
+      .evaluate(toInspection(draft))
+      .then((r) => {
+        if (!cancelled) setPreview(r)
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setError(e.message)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [evalKey, sent])
 
   async function send(decision?: 'accepted' | 'rejected') {
     setSending(true)
     setError(null)
     try {
       const r = await api.send({ ...toInspection(draft), decision: draft.kind === 'entry' ? decision ?? 'accepted' : null })
-      setSent(r)
-      vibrate('success')
-      say('sent')
       const i = r.inspection
       const list: SentItem[] = JSON.parse(localStorage.getItem('rodi-sent') ?? '[]')
       list.unshift({
@@ -56,6 +72,10 @@ export default function Send() {
         headline: r.status.subject ?? i.plate,
       })
       localStorage.setItem('rodi-sent', JSON.stringify(list.slice(0, 20)))
+      setSent(r)
+      reset()
+      vibrate('success')
+      say('sent')
     } catch (e) {
       vibrate('error')
       setError((e as Error).message)
@@ -207,7 +227,7 @@ export default function Send() {
         <iframe
           title={t('scan.showReport')}
           srcDoc={report}
-          sandbox=""
+          sandbox="allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
           className="h-[70vh] w-full rounded-2xl border border-[#D5D5D2] bg-white"
         />
       )}

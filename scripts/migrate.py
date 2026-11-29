@@ -53,17 +53,31 @@ def enable_timescale(url: str) -> bool:
     return True
 
 
+def _has_legacy_schema(conn: psycopg.Connection) -> bool:
+    has_insp = conn.execute("SELECT to_regclass('public.inspections')").fetchone()[0] is not None
+    if not has_insp:
+        return False
+    has_catalog = conn.execute("SELECT to_regclass('public.price_catalog')").fetchone()[0] is not None
+    has_brand = conn.execute(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='vehicles' AND column_name='brand'"
+    ).fetchone() is not None
+    return (not has_catalog) or (not has_brand)
+
+
 def main() -> None:
     load_dotenv(ROOT / ".env", override=True)
-    url = os.getenv("DATABASE_URL")
-    if not url:
-        raise SystemExit("Falta DATABASE_URL en el .env")
+    url = (os.getenv("DATABASE_URL") or "").strip() or "postgresql://rodi:rodi@localhost:5432/rodi_vision"
     init = "--init" in sys.argv
+    reset = "--reset" in sys.argv
     with psycopg.connect(url) as conn:
-        if init and conn.execute("SELECT to_regclass('inspections')").fetchone()[0] is None:
+        if reset or (init and _has_legacy_schema(conn)):
+            print("--  Reemplazando esquema antiguo incompatible en public...")
+            conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        if init and conn.execute("SELECT to_regclass('public.inspections')").fetchone()[0] is None:
             run_files(conn, INIT)
         elif init:
-            print("--  El esquema ya existía: me salto schema.sql y seed.sql")
+            run_files(conn, ["seed.sql"])
+            print("--  El esquema ya existía: seed actualizado")
         run_files(conn, MIGRATIONS)
         if init:
             run_files(conn, DEMO)

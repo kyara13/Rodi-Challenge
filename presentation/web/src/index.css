@@ -19,4 +19,14 @@
 }
 
 html, body, #root { height: 100%; }
+html, body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
 body { @apply bg-rodi-bg text-rodi-text font-sans antialiased; }
+
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea {
+    font-size: max(16px, 1em);
+  }
+}

@@ -100,7 +100,7 @@ def save(inspection: Inspection) -> str:
                 """INSERT INTO quote_lines (inspection_id, tire_id, action, price_code, quantity, unit_price_eur, reason,
                                             accepted)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                (inspection_id, tire_id, q.action, q.price_code if q.unit_price_eur else None,
+                (inspection_id, tire_id, q.action, q.price_code or None,
                  q.quantity, q.unit_price_eur, q.reason, inspection.decision == "accepted"),
             )
     return str(inspection_id)
