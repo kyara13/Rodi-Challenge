@@ -8,7 +8,13 @@ from rodi.tables import BRANDS, LOAD_INDEX_KG, SPEED_KMH
 SIZE_RE = re.compile(
     r"(?<![\dA-Z])(P|LT)?\s*(\d{3})\s*[/\\]\s*(\d{2})\s*(ZR|RF|R|D|B|-)?\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
 )
-LOAD_SPEED_RE = re.compile(r"(?<!\d)(\d{2,3})(?:\s*/\s*(\d{2,3}))?\s*\(?\s*([A-Z])\s*\)?(?![A-Z])")
+# "205 55 R16": a space instead of the slash, as OCR or the vision model often gives it. Then the
+# construction letter is required, so random number groups are not read as a size.
+SIZE_SPACE_RE = re.compile(
+    r"(?<![\dA-Z])(P|LT)?\s*(\d{3})\s+(\d{2})\s*(ZR|RF|R|D|B)\s*(\d{2})([.,]5)?(C)?(?![\dA-Z])"
+)
+# Speed letter must not be glued to digits ("R16" is a rim, not load 55 + speed R)
+LOAD_SPEED_RE = re.compile(r"(?<!\d)(\d{2,3})(?:\s*/\s*(\d{2,3}))?\s*\(?\s*([A-Z])\s*\)?(?![A-Z0-9])")
 DOT_RE = re.compile(r"\bDOT\b(.*)", re.S)
 FOUR_DIGITS_RE = re.compile(r"(?<![\d/])(\d{4})(?![\d/])")
 THREE_DIGITS_RE = re.compile(r"(?<![\d/])(\d{3})(?![\d/])")
@@ -47,7 +53,7 @@ def decode_tyre_text(text: str, today: date | None = None) -> TyreSpec:
     rest = t
 
     # Size: 205/55 R16
-    size = SIZE_RE.search(t)
+    size = SIZE_RE.search(t) or SIZE_SPACE_RE.search(t)
     if size:
         spec.prefix = size.group(1)
         spec.width_mm = int(size.group(2))

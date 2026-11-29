@@ -41,16 +41,29 @@ def level1_items(inp: Path):
                 yield f"line_{i:03d}", line.strip()
 
 
+ZONE_WORDS = {"inner", "interior", "int", "in", "i", "center", "centre", "centro", "cen", "mid", "c",
+              "outer", "exterior", "ext", "out", "e", "o"}
+
+
+def tyre_name(p: Path) -> str:
+    """'tyre_01_inner' -> 'tyre_01'. Without a zone word the whole name is the tyre."""
+    tokens = re.split(r"[_\-\s]+", p.stem)
+    kept = [t for t in tokens if t.lower() not in ZONE_WORDS]
+    if len(kept) == len(tokens):  # no zone word: 'car1_2' style -> group by everything but the last token
+        kept = tokens[:-1] if len(tokens) > 1 else tokens
+    return "_".join(kept) or p.stem
+
+
 def level3_items(inp: Path):
-    """One tyre per subfolder, or images grouped by the filename prefix before the first '_'."""
-    subdirs = sorted(d for d in inp.iterdir() if d.is_dir())
-    if subdirs:
-        for d in subdirs:
-            yield d.name, sorted(images_in(d), key=zone_key)
-        return
+    """One tyre per subfolder, plus loose images grouped by name without the zone word
+    (tyre_01_inner.jpg + tyre_01_outer.jpg -> tyre_01)."""
+    for d in sorted(d for d in inp.iterdir() if d.is_dir()):
+        photos = images_in(d)
+        if photos:
+            yield d.name, sorted(photos, key=zone_key)
     groups: dict[str, list[Path]] = {}
     for p in images_in(inp):
-        groups.setdefault(p.stem.split("_")[0], []).append(p)
+        groups.setdefault(tyre_name(p), []).append(p)
     for name, paths in sorted(groups.items()):
         yield name, sorted(paths, key=zone_key)
 

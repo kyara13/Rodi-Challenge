@@ -50,21 +50,28 @@ class Reading(BaseModel):
 
 
 def zone_from_name(path: str) -> str | None:
-    tokens = set(Path(path).stem.lower().replace("-", "_").replace(" ", "_").split("_"))
-    hits = [z for z, kws in ZONE_KEYWORDS.items() if tokens & kws]
+    tokens = Path(path).stem.lower().replace("-", "_").replace(" ", "_").split("_")
+    if len(tokens) == 1:  # "c.jpg" is just a name; single letters only count in "car1_c.jpg"
+        tokens = [t for t in tokens if len(t) > 2]
+    hits = [z for z, kws in ZONE_KEYWORDS.items() if set(tokens) & kws]
     return hits[0] if len(hits) == 1 else None
 
 
 def assign_zones(image_paths: list[str]) -> list[tuple[str, str]]:
-    """(zone, path) pairs. Named files go to their zone, the rest fill the free zones in order."""
+    """(zone, path) pairs. Named files go to their zone first, the rest fill the free zones in order."""
     paths = list(image_paths)[:3]
+    order = list(ZONES) if len(paths) >= 3 else ["inner_mm", "outer_mm"]
     named = {p: zone_from_name(p) for p in paths}
-    if len(paths) == 3 and len({z for z in named.values() if z}) == 3:
-        return [(named[p], p) for p in paths]
-    if len(paths) == 2 and all(named.values()) and len(set(named.values())) == 2:
-        return [(named[p], p) for p in paths]
-    order = ZONES if len(paths) >= 3 else ("inner_mm", "outer_mm")
-    return list(zip(order, paths))
+    taken: dict[str, str] = {}
+    for p in paths:
+        z = named[p]
+        if z and z not in taken:
+            taken[z] = p
+    rest = [p for p in paths if p not in taken.values()]
+    free = [z for z in (order + [z for z in ZONES if z not in order]) if z not in taken]
+    for z, p in zip(free, rest):
+        taken[z] = p
+    return sorted(((z, p) for z, p in taken.items()), key=lambda zp: paths.index(zp[1]))
 
 
 def read_groove(path: str, debug_path: str | None = None) -> Reading | None:
