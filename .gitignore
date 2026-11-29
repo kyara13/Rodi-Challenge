@@ -36,3 +36,8 @@ out/
 
 backend.log
 conectar-movil.log
+
+# Fuentes del modelo 3D (van en el Drive; en el repo solo presentation/web/public/models/car.glb)
+*.blend
+*.blend1
+*.fbx

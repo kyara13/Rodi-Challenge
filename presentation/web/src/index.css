@@ -15,6 +15,7 @@
   --color-status-change: #A63E00;
   --color-status-replace: #E8590C;
   --color-status-illegal: #A11D1D;
+  --color-rodi-select: #2563EB;
   --font-sans: "Fira Sans Condensed", system-ui, sans-serif;
 }
 
@@ -52,7 +53,7 @@ html.dark .bg-\[\#FDE2E2\] { background: #3A1F1F; }
 html.dark .bg-\[\#E3F4EA\] { background: #1C3326; }
 html.dark .bg-\[\#FFF4C2\], html.dark .bg-\[\#FFF8D6\] { background: #3A3315; }
 html.dark .bg-\[\#E6EEFB\] { background: #1C2A40; }
-html.dark .bg-\[\#FFE4D3\] { background: #3D2617; }
+html.dark .bg-\[\#FFE4D3\], html.dark .bg-\[\#FFF1E8\] { background: #3D2617; }
 html.dark .bg-\[\#DDE3EA\] { background: #2B3138; }
 html.dark .text-\[\#A11D1D\], html.dark .text-\[\#C92A2A\] { color: #FF8A8A; }
 html.dark .text-\[\#1B6B3A\] { color: #6FD49A; }
@@ -60,3 +61,6 @@ html.dark .text-\[\#7A5B00\] { color: #F2C94C; }
 html.dark .text-\[\#1F4E9C\] { color: #8DB4F5; }
 html.dark .text-\[\#A63E00\], html.dark .text-\[\#7A2E00\] { color: #FF9F66; }
 html.dark .border-\[\#A11D1D\], html.dark .border-\[\#C92A2A\] { border-color: #FF8A8A; }
+
+/* Coche 3D en rayos X (semitransparente): en oscuro se aclara para que destaque sobre el fondo */
+html.dark .car-top-img { filter: brightness(1.9) contrast(1.1); }

@@ -116,5 +116,8 @@
     "repeat": "Repeat",
     "next": "Next",
     "hint": "Say “photo”, “repeat” or “next”"
+  },
+  "home": {
+    "connecting": "Connecting to the workshop… The list will update as soon as the connection is back."
   }
 }

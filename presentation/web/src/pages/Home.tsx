@@ -29,14 +29,30 @@ export default function Home() {
   const today = new Date().toLocaleDateString(i18n.language, { weekday: 'long', day: 'numeric', month: 'short' })
 
   const load = useCallback(() => {
-    setCarsError(null)
-    api.activeCars().then(setCars).catch((e: Error) => {
+    // El aviso de conexión se queda hasta que haya respuesta (así no parpadea en cada reintento)
+    api.activeCars().then((c) => {
+      setCars(c)
+      setCarsError(null)
+    }).catch((e: Error) => {
       setCars(null)
       setCarsError(e.message)
     })
   }, [])
 
   useEffect(load, [load])
+
+  // Sin conexión (p. ej. se ha desconectado el cable un momento): reintentar sola cada 4 s
+  // y al volver a la app, para que el mecánico no tenga que hacer nada
+  useEffect(() => {
+    if (!carsError) return
+    const id = window.setInterval(load, 4000)
+    const onVisible = () => document.visibilityState === 'visible' && load()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [carsError, load])
 
   function startEntry() {
     reset()
@@ -111,8 +127,13 @@ export default function Home() {
         </div>
         {cars === null && !carsError && <Loader2 className="animate-spin" />}
         {carsError && (
-          <p className="rounded-xl bg-[#FFF4C2] p-3 text-sm text-[#7A5B00]">
-            {t('home.carsUnavailable')} ({carsError})
+          <p className="flex items-start gap-2 rounded-xl bg-[#FFF4C2] p-3 text-sm text-[#7A5B00]">
+            <Loader2 size={16} className="mt-0.5 shrink-0 animate-spin" />
+            <span>
+              {t('home.connecting')}
+              {/* El detalle técnico solo con las opciones de desarrollador activadas (Ajustes → 7 toques en Versión) */}
+              {localStorage.getItem('rodi-dev') === '1' && <span className="mt-1 block text-xs opacity-80">{carsError}</span>}
+            </span>
           </p>
         )}
         {cars && cars.length === 0 && <p className="rounded-xl bg-white p-4 text-sm text-[#5E5F63]">{t('home.noCars')}</p>}

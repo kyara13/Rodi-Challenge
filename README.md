@@ -71,6 +71,7 @@ El mecánico suele tener las manos ocupadas o sucias. Como demo, en la **cámara
 
 - **Alcance:** por tiempo, el control por voz solo está en la cámara de ruedas. La idea a gran escala es un sistema de accesibilidad manos libres en toda la app: el mecánico solo sostiene el móvil y no tiene que tocar ningún botón (matrícula, vídeo de 360°, revisión y envío del informe).
 - **Ruido del taller:** con compresores o pistolas de impacto cerca, el reconocedor puede no oír la orden. Mejoras previstas: cancelación de ruido, una palabra de activación («Rodi, foto»), un modelo de palabras clave en el propio móvil y la posibilidad de usar auriculares con micrófono.
+- **Coche 3D:** hoy es un modelo genérico. La idea es usar la marca y el modelo que se leen con la matrícula para cargar el 3D de ese coche concreto, y servir los modelos desde el servidor (hoy `car.glb` va dentro de la app y pesa 8,6 MB).
 
 ## Arquitectura (3 capas)
 
@@ -82,9 +83,16 @@ scripts/        evaluate.py  ← script de corrección para Rodi
 docs/           arquitectura.md · contrato-json.md
 ```
 
-Más detalle en [`docs/arquitectura.md`](docs/arquitectura.md). Formato de los JSON en [`docs/contrato-json.md`](docs/contrato-json.md).
+Más detalle en [`docs/arquitectura.md`](docs/arquitectura.md).
+El coche 3D del esquema de las ruedas: [`docs/modelo-3d.md`](docs/modelo-3d.md). Formato de los JSON en [`docs/contrato-json.md`](docs/contrato-json.md).
 
 ## Puesta en marcha
+
+### Rápido (Windows, móvil por USB): `iniciar-todo.bat`
+
+Un doble clic y deja la ventana abierta: arranca el backend, compila e instala la app en el móvil (sin abrir Android Studio),
+comprueba que el backend ve el `.env`, crea el túnel USB (puerto 8000), abre la app y **vigila el cable**: si lo desconectas
+y lo vuelves a conectar, se reconecta sola. La app, además, reintenta cargar los datos sola cuando vuelve la conexión.
 
 ### Backend
 

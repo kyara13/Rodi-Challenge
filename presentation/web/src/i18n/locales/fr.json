@@ -100,7 +100,8 @@
     "redoExit": "Refaire la vidéo 360° de sortie",
     "entryReport": "Voir le rapport d'entrée",
     "exitReport": "Voir le rapport de sortie",
-    "scanCarSubAuto": "Lit la plaque : nouvelle voiture → entrée ; déjà à l'atelier → sortie"
+    "scanCarSubAuto": "Lit la plaque : nouvelle voiture → entrée ; déjà à l'atelier → sortie",
+    "connecting": "Connexion à l'atelier… La liste se mettra à jour dès que la connexion revient."
   },
   "scan": {
     "step": "Étape {{n}} sur 4",

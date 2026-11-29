@@ -116,5 +116,8 @@
     "repeat": "Repeteix",
     "next": "Següent",
     "hint": "Digues «foto», «repeteix» o «següent»"
+  },
+  "home": {
+    "connecting": "Connectant amb el taller… S'actualitzarà sola quan torni la connexió."
   }
 }

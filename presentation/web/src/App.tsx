@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import Home from './pages/Home'
@@ -17,6 +18,11 @@ import { ScanProvider } from './store/scan'
 
 /** Flujo del mecánico a pantalla completa: cada paso lleva su propia cabecera con cronómetro. */
 function ScanLayout() {
+  // Precarga el coche 3D al empezar la revisión: cuando se llegue a las ruedas ya está listo
+  useEffect(() => {
+    const id = window.setTimeout(() => void import('./three/CarTopView'), 1500)
+    return () => window.clearTimeout(id)
+  }, [])
   return (
     <main className="h-full overflow-y-auto bg-[#F4F4F2] p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <Outlet />

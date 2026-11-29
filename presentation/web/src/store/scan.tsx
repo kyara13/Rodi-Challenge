@@ -158,7 +158,11 @@ export function ScanProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState<ScanDraft>(load)
 
   useEffect(() => {
-    localStorage.setItem(KEY, JSON.stringify(draft))
+    try {
+      localStorage.setItem(KEY, JSON.stringify(draft))
+    } catch {
+      /* almacenamiento lleno o no disponible: la revisión sigue en memoria y la app no se cierra */
+    }
   }, [draft])
 
   const update = useCallback((patch: Partial<ScanDraft>) => setDraft((d) => ({ ...d, ...patch })), [])

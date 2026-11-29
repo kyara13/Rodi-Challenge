@@ -116,5 +116,8 @@
     "repeat": "Repetir",
     "next": "Seguinte",
     "hint": "Diga «foto», «repetir» ou «seguinte»"
+  },
+  "home": {
+    "connecting": "A ligar à oficina… A lista atualiza-se sozinha assim que a ligação voltar."
   }
 }

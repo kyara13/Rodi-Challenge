@@ -100,7 +100,8 @@
     "redoExit": "Repetir el vídeo 360° de salida",
     "entryReport": "Ver el reporte de entrada",
     "exitReport": "Ver el reporte de salida",
-    "scanCarSubAuto": "Lee la matrícula: si es nuevo, entrada; si ya está en el taller, salida"
+    "scanCarSubAuto": "Lee la matrícula: si es nuevo, entrada; si ya está en el taller, salida",
+    "connecting": "Conectando con el taller… Se actualizará sola en cuanto vuelva la conexión."
   },
   "scan": {
     "step": "Paso {{n}} de 4",
