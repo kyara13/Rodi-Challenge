@@ -698,6 +698,31 @@ def _save_debug_crop(bgr: np.ndarray, res: EnsembleReading, out_path: str | Path
     cv2.imwrite(str(out_path), crop)
 
 
+
+# A 1 € coin has a gold (brass) ring around a silver centre. Measured on the upper half of the coin, the only
+# part never hidden by rubber, in OpenCV Lab (b* - 128: positive = yellow). Real coins in workshop photos:
+# ring b* 21..22, ring - centre +7..+11. False circles (tyre bore, sidewall lettering): ring b* 8..11, +0..+4.
+MIN_RING_YELLOW = 14.0
+MIN_RING_VS_CORE_YELLOW = 4.5
+
+
+def looks_like_one_euro(lab: np.ndarray, cx: float, cy: float, r_in: float, r_out: float) -> bool:
+    h, w = lab.shape[:2]
+    x0, x1 = max(0, int(cx - r_out)), min(w, int(cx + r_out) + 1)
+    y0, y1 = max(0, int(cy - r_out)), min(h, int(cy) + 1)
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return False
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    d = np.hypot(xx - cx, yy - cy)
+    b = lab[y0:y1, x0:x1, 2].astype(np.float32) - 128.0
+    core = d < 0.85 * r_in
+    ring = (d > 1.08 * r_in) & (d < 0.92 * r_out)
+    if core.sum() < 20 or ring.sum() < 20:
+        return False
+    ring_b, core_b = float(np.median(b[ring])), float(np.median(b[core]))
+    return ring_b >= MIN_RING_YELLOW and ring_b - core_b >= MIN_RING_VS_CORE_YELLOW
+
+
 def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = None) -> EnsembleReading | None:
     """Run the full 3-layer gatekeeper + multi-voter consensus on 1..N BGR frames."""
     if not frames:
@@ -716,6 +741,10 @@ def measure_frames(frames: list[np.ndarray], debug_path: str | Path | None = Non
     anchor_geom = refine_coin_geometry(
         coarse["cx"], coarse["cy"], coarse["r_in"], coarse["r_out"], anchor_gray, anchor_lab
     )
+    if not looks_like_one_euro(
+        anchor_lab, float(anchor_geom["cx"]), float(anchor_geom["cy"]), float(anchor_geom["r_in"]), float(anchor_geom["r_out"])
+    ):
+        return None  # a round shape, but not a 1 € coin (tyre bore, sidewall marking...): ask for a retake
     hint = (float(anchor_geom["cx"]), float(anchor_geom["cy"]), float(anchor_geom["r_out"]))
 
     frame_records = []

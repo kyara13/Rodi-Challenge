@@ -252,35 +252,36 @@ export default function CameraView({ mode, title, subtitle, onCapture, onClose, 
       return
     }
 
-    // Modo banda: si hay poca luz y el móvil tiene linterna, encenderla automáticamente durante la ráfaga
+    // Modo banda: si hay poca luz y el móvil tiene linterna, encenderla durante la ráfaga.
+    // Algunos Android no contestan nunca a la petición de linterna: como mucho se espera 700 ms,
+    // y pase lo que pase el botón se desbloquea al final (finally).
     setCapturingBurst(true)
-    const track = streamRef.current?.getVideoTracks()[0]
-    if (track && torchAvailable && !torchOn && light === 'warn') {
-      try {
-        await track.applyConstraints({ advanced: [{ torch: true } as MediaTrackConstraintSet] })
-        setTorchOn(true)
-      } catch {
-        /* continuar sin linterna */
-      }
-    }
-
     const captured: { file: File; sharpness: number }[] = []
-    const stamp = Date.now()
-    for (let i = 0; i < TREAD_BURST_FRAMES; i++) {
-      if (i > 0) await new Promise((r) => window.setTimeout(r, TREAD_BURST_INTERVAL_MS))
-      if (!videoRef.current || videoRef.current.readyState < 2) break
-      const snap = await grabFrame(
-        videoRef.current,
-        i === 0 ? MAX_SIDE : BURST_SIDE,
-        0.85,
-        `tread-${stamp}-${i}.jpg`,
-      )
-      if (snap) captured.push(snap)
-    }
+    try {
+      const track = streamRef.current?.getVideoTracks()[0]
+      if (track && torchAvailable && !torchOn && light === 'warn') {
+        const torch = track
+          .applyConstraints({ advanced: [{ torch: true } as MediaTrackConstraintSet] })
+          .then(() => setTorchOn(true))
+          .catch(() => undefined)
+        await Promise.race([torch, new Promise((r) => window.setTimeout(r, 700))])
+      }
 
-    setFlash(true)
-    window.setTimeout(() => setFlash(false), 140)
-    setCapturingBurst(false)
+      const stamp = Date.now()
+      for (let i = 0; i < TREAD_BURST_FRAMES; i++) {
+        if (i > 0) await new Promise((r) => window.setTimeout(r, TREAD_BURST_INTERVAL_MS))
+        if (!videoRef.current || videoRef.current.readyState < 2) break
+        const snap = await Promise.race([
+          grabFrame(videoRef.current, i === 0 ? MAX_SIDE : BURST_SIDE, 0.85, `tread-${stamp}-${i}.jpg`),
+          new Promise<null>((r) => window.setTimeout(() => r(null), 1500)),
+        ])
+        if (snap) captured.push(snap)
+      }
+    } finally {
+      setFlash(true)
+      window.setTimeout(() => setFlash(false), 140)
+      setCapturingBurst(false)
+    }
 
     if (!captured.length) return
     let bestIdx = 0

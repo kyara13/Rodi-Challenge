@@ -13,6 +13,7 @@ The vision model only fills a zone that neither reader could measure.
 import os
 from pathlib import Path
 
+import cv2
 from pydantic import BaseModel, Field
 
 from rodi import level3_ensemble, level3_ring, vlm
@@ -95,11 +96,14 @@ def read_groove_sequence(paths: list[str], debug_path: str | None = None) -> Rea
         ring = level3_ring.measure_photo(primary, debug_path=debug_path)
     except Exception:
         ring = None
+    if ring is not None and not _gold_ring(level3_ring.load_bgr(primary), ring.cx, ring.cy, ring.r):
+        ring = None  # round, but not a 1 € coin (no gold ring around a silver centre)
     if ring is not None and ring.confidence >= RING_CONFIDENCE_FLOOR:
         return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
     try:
         bgr = read_image(primary)
         coins = find_coin_shape(bgr) or find_coins(bgr)
+        coins = [c for c in coins if _gold_ring(bgr, c.cx, c.cy, c.r)]
     except Exception:
         coins = []
     if coins:
@@ -120,6 +124,12 @@ def read_groove_sequence(paths: list[str], debug_path: str | None = None) -> Rea
     if ring is not None:
         return Reading(depth_mm=float(ring.depth_mm), confidence=float(ring.confidence), method="ring")
     return None
+
+
+def _gold_ring(bgr, cx: float, cy: float, r: float) -> bool:
+    """Same 1 € colour check the ensemble uses, for the older fallback readers."""
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    return level3_ensemble.looks_like_one_euro(lab, float(cx), float(cy), float(r) * 0.7125, float(r))
 
 
 def read_groove(path: str, debug_path: str | None = None) -> Reading | None:
