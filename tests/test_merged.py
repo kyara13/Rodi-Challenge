@@ -76,7 +76,7 @@ def test_level5_survives_whole_video_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(level5.frames, "extract_video_windows", lambda *a, **k: [([0.0, 1.0, 2.0], [None] * 3)])
     monkeypatch.setattr(level5.frames, "save_damage_frames", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("io")))
 
-    def ask_images(prompt, images, schema=None):
+    def ask_images(prompt, images, schema=None, **kwargs):
         return window_damage if schema is level5.DamageBatch else {"answer": "yes", "bbox": None}
 
     monkeypatch.setattr(level5.vlm, "ask_images", ask_images)

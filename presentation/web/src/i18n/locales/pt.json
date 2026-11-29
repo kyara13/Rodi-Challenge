@@ -46,5 +46,12 @@
     "retake": "Repetir foto",
     "estimated": "Preço indicativo",
     "total": "Total"
+  },
+  "scan": {
+    "damagePhoto": "Foto do dano",
+    "damagePhotoAdd": "Tirar ou carregar foto",
+    "damagePhotoChange": "Mudar foto",
+    "damagePhotoUploading": "A carregar foto…",
+    "damagePhotoError": "Não foi possível carregar a foto"
   }
 }

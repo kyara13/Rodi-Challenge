@@ -1,5 +1,6 @@
 """Level 5: inspect a complete vehicle walk-around video for exterior damage."""
 import math
+import os
 import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -71,6 +72,17 @@ sure there is damage, still return the bbox of the area that best matches the de
 Set bbox to null only if no plausible area can be located in the frame. Return only the
 structured response."""
 
+# Settings (.env). Defaults keep the old behaviour where nothing is set.
+VIDEO_MODEL = os.getenv("GEMINI_MODEL_VIDEO") or None      # stronger model only for the video, e.g. gemini-3.8-flash
+SAMPLE_FPS = float(os.getenv("L5_SAMPLE_FPS", "1.0"))      # frames per second for the window pass
+WINDOW_SIZE = 6
+WINDOW_OVERLAP = int(os.getenv("L5_WINDOW_OVERLAP", "1"))  # frames shared by consecutive windows
+FRAME_MAX_SIDE = int(os.getenv("L5_FRAME_MAX_SIDE", "1600"))  # frames cut from the original video, not the 1280 px copy
+DROP_REJECTED = os.getenv("L5_DROP_REJECTED", "0") == "1"  # drop damages the confirmation answers "no" for
+MERGE_GAP_S = 2.0                                           # two finds of one damage are at most this far apart
+# Parts seen during the whole walk-around (from every side): one damage there can appear at any time
+WHOLE_VIDEO_PARTS = {"roof", "hood", "glass"}
+
 _SEVERITY_RANK = {"baja": 0, "media-baja": 1, "media": 2, "media-alta": 3, "alta": 4}
 _ZONE_ALIASES = {
     "front": {"delantero", "delantera", "delanteros", "delanteras", "frontal"},
@@ -84,10 +96,29 @@ _ZONE_ALIASES = {
     "roof": {"techo"},
     "rim": {"llanta", "llantas", "rueda", "ruedas"},
     "headlight": {"faro", "faros", "optica", "opticas"},
+    "taillight": {"piloto", "pilotos"},
     "mirror": {"retrovisor", "retrovisores"},
-    "tailgate": {"porton"},
+    "tailgate": {"porton", "maletero", "baul"},
+    "glass": {"luna", "parabrisas", "cristal", "cristales", "ventanilla", "ventanillas", "luneta"},
+    "sill": {"estribo", "estribos", "talonera", "taloneras", "faldon", "faldones", "bajos"},
+    "pillar": {"pilar", "montante", "montantes"},
+    "handle": {"maneta", "manilla", "tirador"},
+    "grille": {"rejilla", "calandra", "parrilla"},
+    "hubcap": {"tapacubos", "embellecedor"},
 }
-_PART_KEYWORDS = {"door", "bumper", "wing", "hood", "roof", "rim", "headlight", "mirror", "tailgate"}
+_PART_KEYWORDS = {"door", "bumper", "wing", "hood", "roof", "rim", "headlight", "taillight", "mirror", "tailgate",
+                  "glass", "sill", "pillar", "handle", "grille", "hubcap"}
+# Damage type from the description. Different known types on one part are different damages.
+_DAMAGE_TYPES = {
+    "scratch": ("ray", "arañaz", "aranaz", "rozad", "roce", "rasc", "raspon", "rasgu"),
+    "dent": ("abollad", "bollo", "hundid", "deform"),
+    "impact": ("golpe", "impacto"),
+    "chip": ("picotaz", "picad", "desconch", "saltad"),
+    "crack": ("griet", "fisur", "rotur", "roto", "rota", "partid"),
+    "missing": ("falta", "ausente", "sin tapacubos"),  # not "perdid": "pérdida de pintura" is paint damage
+    "paint": ("quemad", "descolor", "decolor", "oxid", "barniz"),
+    "haze": ("opac", "amarill", "matizad"),
+}
 
 
 class DamageBatch(BaseModel):
@@ -118,15 +149,42 @@ def _zone_keywords(zone: str) -> set[str]:
 
 
 def _same_zone(first: str, second: str) -> bool:
+    """Same place on the car. Both must name the same part (door, bumper...); a zone with no
+    part ("Lateral izquierdo") only matches the exact same wording. Sides and ends must not clash."""
     a, b = _zone_keywords(first), _zone_keywords(second)
-    if not (a & b):
-        return False
     if ("front" in a and "rear" in b) or ("rear" in a and "front" in b):
         return False
     if ("left" in a and "right" in b) or ("right" in a and "left" in b):
         return False
     a_parts, b_parts = a & _PART_KEYWORDS, b & _PART_KEYWORDS
-    return not (a_parts and b_parts and not (a_parts & b_parts))
+    if a_parts and b_parts:
+        return bool(a_parts & b_parts)
+    return _zone_key(first) == _zone_key(second)
+
+
+def _seen_all_video(first: Damage, second: Damage) -> bool:
+    """Roof, bonnet, windscreen: both name the same one of these parts and no side clashes."""
+    a, b = _zone_keywords(first.zone), _zone_keywords(second.zone)
+    return bool(a & b & WHOLE_VIDEO_PARTS) and _same_zone(first.zone, second.zone)
+
+
+def _is_tyre_only(zone: str) -> bool:
+    """'Neumático delantero derecho': the tyre itself is level 4, not body damage."""
+    words = set(re.findall(r"[a-z]+", _plain(zone)))
+    return bool(words & {"neumatico", "neumaticos", "cubierta"}) and not words & {"llanta", "llantas", "tapacubos"}
+
+
+def _damage_type(description: str) -> str | None:
+    text = _plain(description)
+    for kind, stems in _DAMAGE_TYPES.items():
+        if any(stem in text for stem in stems):
+            return kind
+    return None
+
+
+def _same_type(first: Damage, second: Damage) -> bool:
+    a, b = _damage_type(first.description), _damage_type(second.description)
+    return a is None or b is None or a == b
 
 
 def _time_gap(first: Damage, second: Damage) -> float:
@@ -143,27 +201,26 @@ def _description_detail(description: str) -> tuple[int, int]:
 
 
 def merge_duplicate_damages(damages: list[Damage]) -> list[Damage]:
-    """Merge semantically matching zones within three seconds and renumber records."""
-    count = len(damages)
-    parents = list(range(count))
+    """Merge finds of the same damage: same part, same type of damage, at most MERGE_GAP_S apart.
+
+    Each damage is compared with the FIRST find of a group, not with the last one added, so a
+    walk along the car can't chain neighbouring damages (bumper -> light -> tailgate) into one."""
+    order = sorted(range(len(damages)), key=lambda i: (damages[i].t_start, damages[i].t_end))
+    seeds: list[int] = []          # first find of each group
+    owner: dict[int, int] = {}     # damage index -> seed index
+    for i in order:
+        d = damages[i]
+        match = next((s for s in seeds
+                      if _same_zone(damages[s].zone, d.zone) and _same_type(damages[s], d)
+                      and (_time_gap(damages[s], d) <= MERGE_GAP_S or _seen_all_video(damages[s], d))), None)
+        if match is None:
+            seeds.append(i)
+            owner[i] = i
+        else:
+            owner[i] = match
 
     def find(index: int) -> int:
-        while parents[index] != index:
-            parents[index] = parents[parents[index]]
-            index = parents[index]
-        return index
-
-    def union(first: int, second: int) -> None:
-        root_a, root_b = find(first), find(second)
-        if root_a != root_b:
-            parents[root_b] = root_a
-
-    for first in range(count):
-        for second in range(first + 1, count):
-            if _same_zone(damages[first].zone, damages[second].zone) and _time_gap(
-                damages[first], damages[second]
-            ) <= 3.0:
-                union(first, second)
+        return owner[index]
 
     groups: dict[int, list[Damage]] = {}
     for index, damage in enumerate(damages):
@@ -234,7 +291,7 @@ def _confirm_damage(damage: Damage, out_dir: str | Path) -> tuple[Damage | None,
         t_end=damage.t_end,
     )
     try:
-        response = vlm.ask_images(prompt, [str(frame_path)], schema=DamageConfirmation)
+        response = vlm.ask_images(prompt, [str(frame_path)], schema=DamageConfirmation, **_model_kw())
         confirmation = DamageConfirmation.model_validate(response)
     except Exception as error:
         damage.status = "pendiente"
@@ -242,23 +299,38 @@ def _confirm_damage(damage: Damage, out_dir: str | Path) -> tuple[Damage | None,
         return damage, f"No se pudo confirmar el desperfecto {damage.id}: {error}"
 
     damage.bbox = _normalized_bbox(confirmation.bbox)
-    if confirmation.answer in {"reflection", "dirt"}:
+    if confirmation.answer in {"reflection", "dirt"} or (DROP_REJECTED and confirmation.answer == "no"):
         return None, None
     damage.status = "confirmado" if confirmation.answer == "yes" else "pendiente"
     damage.frame_path = str(frame_path)
     return damage, None
 
 
-def inspect_video(video_path: str, out_dir: str | Path) -> VehicleCheckin:
-    """Inspect, merge and visually confirm candidate exterior damages."""
+def _model_kw(frames: bool = False) -> dict:
+    kw = {"model": VIDEO_MODEL} if VIDEO_MODEL else {}
+    if frames and FRAME_MAX_SIDE != vlm.MAX_SIDE:
+        kw["max_side"] = FRAME_MAX_SIDE  # send window frames at the size they were cut
+    return kw
+
+
+def inspect_video(video_path: str, out_dir: str | Path, frames_video: str | None = None) -> VehicleCheckin:
+    """Inspect, merge and visually confirm candidate exterior damages.
+
+    video_path: the video for the whole-video call (can be the light 1280 px copy).
+    frames_video: where frames are cut from for the window pass and the sheet photos. Pass the
+    ORIGINAL phone video here so small scratches keep their detail. Defaults to video_path."""
+    frames_video = frames_video or video_path
+    whole_ok = False
     try:
-        checkin = VehicleCheckin.model_validate(vlm.ask_video(PROMPT, video_path, schema=VehicleCheckin))
+        checkin = VehicleCheckin.model_validate(vlm.ask_video(PROMPT, video_path, schema=VehicleCheckin, **_model_kw()))
+        whole_ok = True
     except Exception as error:  # the frame-window pass below can still find the damage
         checkin = VehicleCheckin(notes=[f"Análisis del vídeo completo no disponible: {error}"])
     damages = list(checkin.damages)
 
     try:
-        windows = frames.extract_video_windows(video_path, sample_fps=1.0, window_size=6)
+        windows = frames.extract_video_windows(frames_video, sample_fps=SAMPLE_FPS, window_size=WINDOW_SIZE,
+                                               overlap=WINDOW_OVERLAP, max_side=FRAME_MAX_SIDE)
     except Exception as error:
         checkin.notes.append(f"No se pudieron analizar fotogramas: {error}")
         windows = []
@@ -268,23 +340,30 @@ def inspect_video(video_path: str, out_dir: str | Path) -> VehicleCheckin:
         timestamp_text = ", ".join(f"{timestamp:.3f}" for timestamp in timestamps)
         prompt = FRAME_WINDOW_PROMPT.format(timestamps=timestamp_text)
         try:
-            response = vlm.ask_images(prompt, images, schema=DamageBatch)
+            response = vlm.ask_images(prompt, images, schema=DamageBatch, **_model_kw(frames=True))
             return _window_damages(response, timestamps), None
         except Exception as error:
-            return [], f"Error analizando fotogramas {timestamps[0]:.1f}-{timestamps[-1]:.1f}s: {error}"
+            return None, f"Error analizando fotogramas {timestamps[0]:.1f}-{timestamps[-1]:.1f}s: {error}"
 
     with ThreadPoolExecutor(max_workers=4) as executor:
         window_results = list(executor.map(inspect_window, windows))
+    windows_ok = 0
     for window_damages, note in window_results:
-        damages.extend(window_damages)
+        if window_damages is not None:
+            windows_ok += 1
+            damages.extend(window_damages)
         if note:
             checkin.notes.append(note)
 
-    if not damages and not windows:
-        raise RuntimeError("; ".join(checkin.notes) or "no se pudo analizar el vídeo")
+    if not whole_ok and windows_ok == 0:
+        # Nothing was analysed: an empty sheet would look like a car with no damage.
+        raise RuntimeError("Vídeo no analizado: " + ("; ".join(checkin.notes) or "sin respuesta del modelo"))
+    if windows and windows_ok < len(windows):
+        checkin.notes.append(f"Solo se analizaron {windows_ok} de {len(windows)} tramos del vídeo")
+    damages = [d for d in damages if not _is_tyre_only(d.zone)]
     checkin.damages = merge_duplicate_damages(damages)
     try:
-        frames.save_damage_frames(video_path, checkin.damages, out_dir)
+        frames.save_damage_frames(frames_video, checkin.damages, out_dir)
     except Exception as error:
         checkin.notes.append(f"No se pudieron guardar todas las fotos de los desperfectos: {error}")
 

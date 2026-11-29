@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, Loader2, Plus, Video as VideoIcon } from 'lucide-react'
+import { ArrowRight, Camera, Loader2, Plus, Video as VideoIcon, X } from 'lucide-react'
 import { api, mediaUrl } from '../../api/client'
 import type { Damage } from '../../api/types'
 import ScanHeader from '../../components/scan/ScanHeader'
@@ -59,6 +59,37 @@ export default function Video() {
   const [mZone, setMZone] = useState(ZONES_LIST[0])
   const [mDesc, setMDesc] = useState('')
   const [mSev, setMSev] = useState<Damage['severity']>('medium')
+  const photoInput = useRef<HTMLInputElement>(null)
+  const [mPhoto, setMPhoto] = useState<string | null>(null)
+  const [mPreview, setMPreview] = useState<string | null>(null)
+  const [mUploading, setMUploading] = useState(false)
+  const [mError, setMError] = useState<string | null>(null)
+
+  /** Sube la foto del daño en cuanto se elige: el mecánico ve la miniatura al momento. */
+  async function onPhoto(file: File | undefined) {
+    if (!file) return
+    setMPreview(URL.createObjectURL(file))
+    setMPhoto(null)
+    setMError(null)
+    setMUploading(true)
+    try {
+      const r = await api.uploadPhoto(file)
+      setMPhoto(r.frame || null)
+      vibrate('success')
+    } catch (e) {
+      vibrate('error')
+      setMError(`${t('scan.damagePhotoError')}: ${(e as Error).message}`)
+    } finally {
+      setMUploading(false)
+    }
+  }
+
+  function clearPhoto() {
+    setMPhoto(null)
+    setMPreview(null)
+    setMError(null)
+    if (photoInput.current) photoInput.current.value = ''
+  }
 
   /** Daño añadido a mano por el mecánico (aparte de los del vídeo). */
   function addManual() {
@@ -66,10 +97,11 @@ export default function Video() {
     const dmg: Damage = {
       element: 'damage', number, zone: t(`zones.${mZone}`), damage_type: 'other',
       description: mDesc.trim() || t('scan.manualDamage'), severity: mSev,
-      video_second: null, frame: null, bbox: null, confidence: 1, status: 'confirmed',
+      video_second: null, frame: mPhoto, bbox: null, confidence: 1, status: 'confirmed',
     }
     update({ damages: [...draft.damages, dmg] })
     setMDesc('')
+    clearPhoto()
     setAdding(false)
   }
 
@@ -174,6 +206,38 @@ export default function Video() {
             {t('scan.damageDesc')}
             <input value={mDesc} onChange={(e) => setMDesc(e.target.value)} placeholder={t('scan.damageDescPh')} className="h-12 rounded-xl border-[1.5px] border-[#C9CACD] px-3 text-base font-normal" />
           </label>
+          <div className="flex flex-col gap-1 text-sm font-bold">
+            {t('scan.damagePhoto')}
+            <input ref={photoInput} type="file" accept="image/*" className="hidden" onChange={(e) => onPhoto(e.target.files?.[0])} />
+            {mPreview ? (
+              <div className="flex items-center gap-3">
+                <div className="relative h-20 w-24 shrink-0 overflow-hidden rounded-lg bg-[#3C4A63]">
+                  <img src={mPreview} alt="" className="h-full w-full object-cover" />
+                  {mUploading && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                      <Loader2 className="animate-spin text-white" size={22} />
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-1 flex-col gap-1.5">
+                  {mUploading && <span className="text-[13px] font-normal text-[#5E5F63]">{t('scan.damagePhotoUploading')}</span>}
+                  <div className="flex gap-1.5">
+                    <button type="button" onClick={() => photoInput.current?.click()} className="h-9 rounded-lg border border-[#C9CACD] px-2.5 text-[13px] font-semibold">
+                      {t('scan.damagePhotoChange')}
+                    </button>
+                    <button type="button" onClick={clearPhoto} aria-label={t('common.close')} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C9CACD]">
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button type="button" onClick={() => photoInput.current?.click()} className="flex h-12 items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed border-[#C9CACD] font-semibold">
+                <Camera size={18} /> {t('scan.damagePhotoAdd')}
+              </button>
+            )}
+            {mError && <p role="alert" className="rounded-lg bg-[#FDE2E2] p-2 text-[13px] font-normal text-[#A11D1D]">{mError}</p>}
+          </div>
           <div role="group" aria-label={t('scan.damageSeverity')} className="grid grid-cols-3 gap-1 rounded-xl bg-[#E8EAED] p-1">
             {(['low', 'medium', 'high'] as const).map((sv) => (
               <button key={sv} type="button" aria-pressed={mSev === sv} onClick={() => setMSev(sv)} className={`h-11 rounded-lg text-sm font-bold ${mSev === sv ? 'bg-rodi-dark text-white' : ''}`}>
@@ -182,8 +246,8 @@ export default function Video() {
             ))}
           </div>
           <div className="flex gap-2">
-            <button type="button" onClick={addManual} className="h-12 flex-1 rounded-xl bg-rodi-dark font-bold text-white">{t('scan.addDamageConfirm')}</button>
-            <button type="button" onClick={() => setAdding(false)} className="h-12 rounded-xl border border-[#C9CACD] px-4 font-semibold">{t('common.close')}</button>
+            <button type="button" onClick={addManual} disabled={mUploading} className="h-12 flex-1 disabled:opacity-50 rounded-xl bg-rodi-dark font-bold text-white">{t('scan.addDamageConfirm')}</button>
+            <button type="button" onClick={() => { clearPhoto(); setAdding(false) }} className="h-12 rounded-xl border border-[#C9CACD] px-4 font-semibold">{t('common.close')}</button>
           </div>
         </section>
       ) : (

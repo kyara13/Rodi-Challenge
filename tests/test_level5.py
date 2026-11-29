@@ -43,7 +43,7 @@ def test_inspect_video_calls_whole_video_then_confirms_saved_frame(monkeypatch, 
     calls = []
     image_calls = []
 
-    def fake_ask_video(prompt, video_path, schema=None):
+    def fake_ask_video(prompt, video_path, schema=None, **kwargs):
         calls.append((prompt, video_path, schema))
         return VehicleCheckin(
             plate="1234 ABC",
@@ -57,7 +57,7 @@ def test_inspect_video_calls_whole_video_then_confirms_saved_frame(monkeypatch, 
             frame.write_bytes(b"mock frame")
             damage.frame_path = str(frame)
 
-    def fake_ask_images(prompt, images, schema=None):
+    def fake_ask_images(prompt, images, schema=None, **kwargs):
         image_calls.append((prompt, images, schema))
         return {"answer": "yes", "bbox": [0.1, 0.2, 0.3, 0.4]}
 
@@ -95,7 +95,7 @@ def test_frame_window_pass_merges_complementary_damage(monkeypatch, tmp_path):
     window_calls = []
     confirmation_calls = []
 
-    def fake_ask_images(prompt, images, schema=None):
+    def fake_ask_images(prompt, images, schema=None, **kwargs):
         if schema is level5.DamageBatch:
             window_calls.append((prompt, len(images), schema))
             timestamp = 5 if len(window_calls) == 1 else 6
@@ -130,7 +130,7 @@ def test_confirmation_drops_reflection_and_dirt_but_keeps_non_yes_pending(monkey
         4: ("dirt", None),
     }
 
-    def fake_ask_images(prompt, images, schema=None):
+    def fake_ask_images(prompt, images, schema=None, **kwargs):
         damage_id = next(identifier for identifier in answers if f"Damage ID: {identifier}" in prompt)
         answer, bbox = answers[damage_id]
         return {"answer": answer, "bbox": bbox}

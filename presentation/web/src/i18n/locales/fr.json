@@ -259,7 +259,12 @@
     "damageDescPh": "Rayure, choc, feu cassé…",
     "damageSeverity": "Gravité",
     "addDamageConfirm": "Ajouter",
-    "manualDamage": "Dégât noté par le mécanicien"
+    "manualDamage": "Dégât noté par le mécanicien",
+    "damagePhoto": "Photo du dégât",
+    "damagePhotoAdd": "Prendre ou importer une photo",
+    "damagePhotoChange": "Changer la photo",
+    "damagePhotoUploading": "Envoi de la photo…",
+    "damagePhotoError": "Impossible d'envoyer la photo"
   },
   "carStatus": {
     "registered": "Enregistré",

@@ -84,3 +84,14 @@ def video360(file: UploadFile = File(...)):
         raise HTTPException(502, f"No se pudo analizar el vídeo: {e}")
     return Video360Result(plate=checkin.plate, vehicle=checkin.vehicle, color=checkin.color,
                           damages=damages, notes=checkin.notes, video=url(path))
+
+
+class PhotoUrl(BaseModel):
+    frame: str
+
+
+@router.post("/photo", response_model=PhotoUrl)
+def photo(file: UploadFile = File(...)):
+    """Foto suelta (p. ej. de un daño añadido a mano) → la guarda y devuelve su URL /media/..."""
+    path = _save([file], "manual")[0]
+    return PhotoUrl(frame=url(path) or "")

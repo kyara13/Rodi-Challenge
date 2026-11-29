@@ -9,10 +9,16 @@ def extract_video_windows(
     video_path: str,
     sample_fps: float = 1.0,
     window_size: int = 6,
+    overlap: int = 0,
+    max_side: int | None = None,
 ) -> list[tuple[list[float], list[Image.Image]]]:
-    """Sample a video at ``sample_fps`` and return non-overlapping frame windows."""
+    """Sample a video at ``sample_fps`` and return frame windows.
+
+    overlap: frames shared by consecutive windows, so a damage seen at a window edge is also seen
+    with its neighbours. max_side: shrink big (4K) frames to this size to keep memory low."""
     if sample_fps <= 0 or window_size <= 0:
         raise ValueError("sample_fps and window_size must be positive")
+    overlap = max(0, min(overlap, window_size - 1))
 
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
@@ -33,6 +39,10 @@ def extract_video_windows(
                 break
             if frame_index >= next_sample_index:
                 timestamp = frame_index / source_fps
+                h, w = frame.shape[:2]
+                if max_side and max(h, w) > max_side:
+                    scale = max_side / max(h, w)
+                    frame = cv2.resize(frame, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 samples.append((timestamp, Image.fromarray(rgb)))
                 sample_index += 1
@@ -42,8 +52,11 @@ def extract_video_windows(
         capture.release()
 
     windows = []
-    for start in range(0, len(samples), window_size):
+    step = window_size - overlap
+    for start in range(0, len(samples), step):
         window = samples[start:start + window_size]
+        if start > 0 and len(window) <= overlap:
+            break  # only frames the previous window already had
         windows.append(([timestamp for timestamp, _ in window], [image for _, image in window]))
     return windows
 

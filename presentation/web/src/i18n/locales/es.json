@@ -259,7 +259,12 @@
     "damageDescPh": "Rayada, golpe, piloto roto…",
     "damageSeverity": "Gravedad",
     "addDamageConfirm": "Añadir",
-    "manualDamage": "Daño anotado por el mecánico"
+    "manualDamage": "Daño anotado por el mecánico",
+    "damagePhoto": "Foto del daño",
+    "damagePhotoAdd": "Hacer o subir foto",
+    "damagePhotoChange": "Cambiar foto",
+    "damagePhotoUploading": "Subiendo foto…",
+    "damagePhotoError": "No se pudo subir la foto"
   },
   "carStatus": {
     "registered": "Registrado",

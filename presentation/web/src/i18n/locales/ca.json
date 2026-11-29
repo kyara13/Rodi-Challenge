@@ -46,5 +46,12 @@
     "retake": "Repetir foto",
     "estimated": "Preu orientatiu",
     "total": "Total"
+  },
+  "scan": {
+    "damagePhoto": "Foto del dany",
+    "damagePhotoAdd": "Fer o pujar foto",
+    "damagePhotoChange": "Canviar foto",
+    "damagePhotoUploading": "Pujant foto…",
+    "damagePhotoError": "No s'ha pogut pujar la foto"
   }
 }

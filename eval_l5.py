@@ -94,6 +94,13 @@ def _inspect_cached(video_path: Path, out_dir: Path):
     def save_cache(value: dict) -> None:
         cache_path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    def _cache_key(prompt, kwargs):
+        # Same prompt with another model or image size is a different question: don't reuse the answer
+        if not kwargs.get("model") and not kwargs.get("max_side"):
+            return hashlib.sha256(prompt.encode("utf-8")).hexdigest()  # old key: existing caches still hit
+        model = kwargs.get("model") or level5.vlm.GEMINI_MODEL
+        return hashlib.sha256(f"{prompt}|{model}|{kwargs.get('max_side')}".encode("utf-8")).hexdigest()
+
     def serialize(answer):
         return answer.model_dump() if hasattr(answer, "model_dump") else answer
 
@@ -101,7 +108,7 @@ def _inspect_cached(video_path: Path, out_dir: Path):
         return schema.model_validate(answer).model_dump() if schema else answer
 
     def cached_ask_video(prompt, path, schema=None, **kwargs):
-        prompt_key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        prompt_key = _cache_key(prompt, kwargs)
         with cache_lock:
             value = load_cache()
             if value["video_answer"] is not None and value.get("video_prompt_key") == prompt_key:
@@ -115,7 +122,7 @@ def _inspect_cached(video_path: Path, out_dir: Path):
         return validate(serialize(answer), schema)
 
     def cached_ask_images(prompt, images, schema=None, **kwargs):
-        prompt_key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        prompt_key = _cache_key(prompt, kwargs)
         with cache_lock:
             value = load_cache()
             cached = value["frame_answers"].get(prompt_key)

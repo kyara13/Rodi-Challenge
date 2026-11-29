@@ -58,11 +58,12 @@ def _switch_model(err: Exception) -> bool:
                                         "429", "RESOURCE_EXHAUSTED", "timed out", "Timeout"))
 
 
-def _gemini_generate(contents, schema):
-    """Try the main model, then the fallbacks. A busy model is skipped instead of waited on."""
+def _gemini_generate(contents, schema, model: str | None = None):
+    """Try the main model (or `model`), then the fallbacks. A busy model is skipped instead of waited on."""
     client = _gemini_client()
     last_err = None
-    models = [GEMINI_MODEL] + [m for m in GEMINI_FALLBACKS if m != GEMINI_MODEL]
+    first = model or GEMINI_MODEL
+    models = [first] + [m for m in GEMINI_FALLBACKS if m != first]
     for rnd in range(2):
         for model in models:
             try:
@@ -119,9 +120,11 @@ def _gemini_config(schema):
     )
 
 
-def ask_images(prompt: str, images: list, schema: type[BaseModel] | None = None):
-    """images: file paths or PIL images. Returns a dict when schema is given, else text."""
-    pil = [load_image(i) for i in images]
+def ask_images(prompt: str, images: list, schema: type[BaseModel] | None = None, model: str | None = None,
+               max_side: int | None = None):
+    """images: file paths or PIL images. Returns a dict when schema is given, else text.
+    model: use this Gemini model first (default GEMINI_MODEL). max_side: image size sent (default VLM_MAX_SIDE)."""
+    pil = [load_image(i, max_side or MAX_SIDE) for i in images]
     last_err = None
     for _ in range(2):
         try:
@@ -145,7 +148,7 @@ def ask_images(prompt: str, images: list, schema: type[BaseModel] | None = None)
             from google.genai import types
 
             parts = [types.Part.from_bytes(data=jpeg_bytes(im), mime_type="image/jpeg") for im in pil]
-            return _parse(_gemini_generate(parts + [prompt], schema), schema)
+            return _parse(_gemini_generate(parts + [prompt], schema, model), schema)
         except VLMError:
             raise
         except Exception as e:  # network, rate limit, bad JSON: retry
@@ -157,7 +160,8 @@ def ask_images(prompt: str, images: list, schema: type[BaseModel] | None = None)
     raise VLMError(f"VLM call failed: {last_err}")
 
 
-def ask_video(prompt: str, video_path: str, schema: type[BaseModel] | None = None, timeout_s: int = 300):
+def ask_video(prompt: str, video_path: str, schema: type[BaseModel] | None = None, timeout_s: int = 300,
+              model: str | None = None):
     """Gemini only: uploads the whole video so the model can reason over time."""
     client = _gemini_client()
     f = client.files.upload(file=video_path)
@@ -172,7 +176,7 @@ def ask_video(prompt: str, video_path: str, schema: type[BaseModel] | None = Non
     last_err = None
     for _ in range(2):
         try:
-            return _parse(_gemini_generate([f, prompt], schema), schema)
+            return _parse(_gemini_generate([f, prompt], schema, model), schema)
         except Exception as e:
             last_err = e
             time.sleep(1)

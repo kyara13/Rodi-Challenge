@@ -107,6 +107,8 @@ export const api = {
     files.forEach((f) => form.append('files', f))
     return check<Tread>(await request(`${apiUrl()}/analyze/tread`, { method: 'POST', body: form }), 'tread')
   },
+  /** Foto de un daño añadido a mano → URL /media/... */
+  uploadPhoto: (file: File) => postFile<{ frame: string }>('/analyze/photo', file),
   /** Nivel 5: vídeo 360° (tarda 1-3 minutos) */
   analyzeVideo: (file: File) => postFile<Video360Result>('/analyze/video360', file, 'file', 6 * 60000),
   /** Nivel 4 sin guardar: estado, desgaste, km restantes y presupuesto con su porqué */

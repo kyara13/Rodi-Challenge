@@ -58,7 +58,8 @@ def detect(video_path: Path) -> tuple[list[Damage], VehicleCheckin]:
     out_dir = Path(video_path).parent / "frames"
     out_dir.mkdir(parents=True, exist_ok=True)
     video, note = video_prep.prepare(Path(video_path))
-    checkin = level5.inspect_video(str(video), out_dir)
+    # Light copy for the whole-video call, original video for the frames (small scratches stay sharp)
+    checkin = level5.inspect_video(str(video), out_dir, frames_video=str(video_path))
     if note:
         checkin.notes.insert(0, note)
     return [to_damage(d) for d in checkin.damages], checkin

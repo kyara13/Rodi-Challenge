@@ -46,5 +46,12 @@
     "retake": "Retake photo",
     "estimated": "Estimated price",
     "total": "Total"
+  },
+  "scan": {
+    "damagePhoto": "Damage photo",
+    "damagePhotoAdd": "Take or upload photo",
+    "damagePhotoChange": "Change photo",
+    "damagePhotoUploading": "Uploading photo…",
+    "damagePhotoError": "Couldn't upload the photo"
   }
 }
